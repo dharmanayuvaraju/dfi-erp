@@ -1,0 +1,249 @@
+rules_version = '2';
+
+// =============================================================================
+// Manufacturing ERP Training Simulator — Firestore Security Rules
+// =============================================================================
+// Key Protections:
+// - Self-registration CANNOT create role == 'admin'. Only an existing active
+//   admin document can assign or modify the admin role.
+// - Users can NEVER change their own `role` or `active` fields.
+// - `accounts` is strictly READ-ONLY across all business collections.
+// - Non-admin stock ledgers (rawLog, fgLog) are APPEND-ONLY; only Admin can
+//   update/delete during audited DATA_REPAIR or full DEMO_DATA_RESET.
+// - `auditLogs` is permanently APPEND-ONLY (updates & deletes always denied).
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function getUserData() {
+      return get(userDocPath()).data;
+    }
+
+    function getUserRole() {
+      return userExists() ? getUserData().role : 'none';
+    }
+
+    function isActiveUser() {
+      return userExists() && getUserData().active == true;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && getUserRole() == 'admin';
+    }
+
+    function hasRole(roles) {
+      return isActiveUser() && (getUserRole() == 'admin' || getUserRole() in roles);
+    }
+
+    function isNonAdminRole(role) {
+      return role in [
+        'purchase',
+        'stores',
+        'quality',
+        'production',
+        'dispatch',
+        'accounts'
+      ];
+    }
+
+    function isValidRole(role) {
+      return role == 'admin' || isNonAdminRole(role);
+    }
+
+    // -------------------------------------------------------------------------
+    // Users & Roles
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+
+      allow create: if (
+        isAdmin()
+        && isValidRole(request.resource.data.role)
+      ) || (
+        isSignedIn()
+        && request.auth.uid == userId
+        && !exists(/databases/$(database)/documents/users/$(userId))
+        && request.resource.data.role != 'admin'
+        && isNonAdminRole(request.resource.data.role)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.active == true
+      );
+
+      allow update: if (
+        isAdmin()
+        && isValidRole(request.resource.data.role)
+      ) || (
+        isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.active == resource.data.active
+      );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Metadata (seedVersion marker)
+    // -------------------------------------------------------------------------
+    match /meta/{docId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Audit Logs (Append-only — never edit or delete!)
+    // -------------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isSignedIn()
+        && request.resource.data.performedBy.uid == request.auth.uid
+        && request.resource.data.action is string
+        && request.resource.data.module is string;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Sequential Document Counters (accounts is read-only)
+    // -------------------------------------------------------------------------
+    match /counters/{counterId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['purchase', 'stores', 'quality', 'production', 'dispatch'])
+        && request.resource.data.current is int
+        && request.resource.data.current >= 0;
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Master Data
+    // -------------------------------------------------------------------------
+    match /items/{itemId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['purchase', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /suppliers/{supplierId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['purchase']);
+      allow delete: if isAdmin();
+    }
+
+    match /boms/{bomId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['production']);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Procurement, GRN & IQC
+    // -------------------------------------------------------------------------
+    match /purchaseOrders/{poId} {
+      allow read: if hasRole(['purchase', 'stores', 'quality', 'accounts']);
+      allow create, update: if hasRole(['purchase', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /grn/{grnId} {
+      allow read: if hasRole(['purchase', 'stores', 'quality', 'accounts']);
+      allow create, update: if hasRole(['stores', 'quality']);
+      allow delete: if isAdmin();
+    }
+
+    match /iqc/{iqcId} {
+      allow read: if hasRole(['quality', 'stores', 'purchase', 'accounts']);
+      allow create, update: if hasRole(['quality', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Raw Material Stock & Ledger
+    // -------------------------------------------------------------------------
+    match /rawStock/{stockId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['stores'])
+        && request.resource.data.qty >= 0;
+      allow delete: if isAdmin();
+    }
+
+    match /rawLog/{logId} {
+      allow read: if hasRole(['stores', 'quality', 'production', 'accounts', 'purchase']);
+      allow create: if hasRole(['stores']);
+      // Non-admin ledger stays append-only; Admin permitted for audited DATA_REPAIR & Reset.
+      allow update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Production, Material Requests & Rejections
+    // -------------------------------------------------------------------------
+    match /productionOrders/{woId} {
+      allow read: if hasRole(['production', 'stores', 'quality', 'dispatch', 'accounts']);
+      allow create, update: if hasRole(['production', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /mr/{mrId} {
+      allow read: if hasRole(['production', 'stores', 'accounts']);
+      allow create, update: if hasRole(['production', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /mrItems/{mrItemId} {
+      allow read: if hasRole(['production', 'stores', 'accounts']);
+      allow create, update: if hasRole(['production', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /rejections/{rejectionId} {
+      allow read: if hasRole(['quality', 'stores', 'purchase', 'production', 'accounts']);
+      allow create, update: if hasRole(['quality', 'stores', 'production']);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Finished Goods & Sales Dispatch / GDN
+    // -------------------------------------------------------------------------
+    match /fgStock/{fgId} {
+      allow read: if isActiveUser();
+      allow create, update: if hasRole(['production', 'stores', 'dispatch'])
+        && request.resource.data.qty >= 0;
+      allow delete: if isAdmin();
+    }
+
+    match /fgLog/{logId} {
+      allow read: if hasRole(['production', 'stores', 'dispatch', 'accounts']);
+      allow create: if hasRole(['production', 'stores', 'dispatch']);
+      // Non-admin ledger stays append-only; Admin permitted for Reset Demo Data.
+      allow update, delete: if isAdmin();
+    }
+
+    match /salesDispatch/{dispatchId} {
+      allow read: if hasRole(['dispatch', 'stores', 'production', 'accounts']);
+      allow create, update: if hasRole(['dispatch']);
+      allow delete: if isAdmin();
+    }
+
+    match /gdn/{gdnId} {
+      allow read: if hasRole(['dispatch', 'stores', 'accounts']);
+      allow create, update: if hasRole(['dispatch']);
+      allow delete: if isAdmin();
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

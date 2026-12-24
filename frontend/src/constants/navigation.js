@@ -1,0 +1,261 @@
+// =============================================================================
+// ERP Sidebar Navigation & Phase Roadmap Metadata
+// =============================================================================
+// Every module explicitly declares its permitted roles, implementation phase,
+// primary Firestore collections, and core business rules for learner clarity.
+// =============================================================================
+
+import { COLLECTIONS } from '../../../firebase/collections';
+
+export const NAV_GROUPS = [
+  {
+    label: 'Overview',
+    items: [
+      {
+        id: 'dashboard',
+        label: 'Dashboard',
+        icon: 'dashboard',
+        phase: 1,
+        implemented: true,
+        allowedRoles: ['all'],
+        description: 'Live manufacturing KPIs, low-stock alerts, and recent audit activity.',
+        collections: [
+          COLLECTIONS.RAW_STOCK,
+          COLLECTIONS.FG_STOCK,
+          COLLECTIONS.PURCHASE_ORDERS,
+          COLLECTIONS.GRN,
+          COLLECTIONS.IQC,
+          COLLECTIONS.PRODUCTION_ORDERS,
+          COLLECTIONS.MR,
+          COLLECTIONS.SALES_DISPATCH,
+          COLLECTIONS.AUDIT_LOGS,
+        ],
+      },
+    ],
+  },
+  {
+    label: 'Masters & Procurement',
+    items: [
+      {
+        id: 'items',
+        label: 'Item Master / SKU',
+        icon: 'box',
+        phase: 2,
+        implemented: true,
+        allowedRoles: ['admin', 'purchase', 'stores', 'quality', 'production', 'accounts'],
+        description: 'Manage raw material SKUs (CEL-001, CBL-001, PCB-001, CASE-001) and prevent duplicate item codes.',
+        collections: [COLLECTIONS.ITEMS],
+        rules: [
+          'Every SKU code must be unique (e.g., CEL-001).',
+          'Store description, category, UOM, reorder level, and active status.',
+        ],
+      },
+      {
+        id: 'suppliers',
+        label: 'Suppliers',
+        icon: 'building',
+        phase: 2,
+        implemented: true,
+        allowedRoles: ['admin', 'purchase', 'accounts'],
+        description: 'Maintain fictional vendor directory, lead times, and contact details for procurement.',
+        collections: [COLLECTIONS.SUPPLIERS],
+        rules: ['Purchase orders must reference an active supplier.'],
+      },
+      {
+        id: 'procurement',
+        label: 'Purchase Orders (PO)',
+        icon: 'cart',
+        phase: 2,
+        implemented: true,
+        allowedRoles: ['admin', 'purchase', 'stores', 'accounts'],
+        description: 'Create sequential POs (PO-0001), set rates/quantities, and track pending vs received amounts.',
+        collections: [COLLECTIONS.PURCHASE_ORDERS, COLLECTIONS.COUNTERS, COLLECTIONS.AUDIT_LOGS],
+        rules: [
+          'Document numbers use atomic Firestore transactions (PO-0001, PO-0002...).',
+          'PO approval tracks ordered vs received quantities across GRNs.',
+        ],
+      },
+      {
+        id: 'bom',
+        label: 'Bill of Materials (BOM)',
+        icon: 'layers',
+        phase: 4,
+        implemented: true,
+        allowedRoles: ['admin', 'production', 'stores', 'purchase', 'accounts'],
+        description: 'Define recipes for finished goods such as DFI Battery Pack (10 Cells, 1 PCB, 2 Cables, 1 Case).',
+        collections: [COLLECTIONS.BOMS, COLLECTIONS.ITEMS],
+        rules: ['Work orders calculate raw material demand automatically from the active BOM.'],
+      },
+    ],
+  },
+  {
+    label: 'Warehouse & Quality',
+    items: [
+      {
+        id: 'grn',
+        label: 'GRN (Goods Receipt)',
+        icon: 'truck',
+        phase: 2,
+        implemented: true,
+        allowedRoles: ['admin', 'stores', 'quality', 'purchase', 'accounts'],
+        description: 'Receive vendor deliveries against POs with supplier invoice and unique GRN number (GR-0001).',
+        collections: [COLLECTIONS.GRN, COLLECTIONS.PURCHASE_ORDERS, COLLECTIONS.COUNTERS],
+        rules: [
+          'CRITICAL: Creating a GRN must NOT increase available raw material stock.',
+          'Received materials wait in Pending IQC status until Quality inspects them.',
+        ],
+      },
+      {
+        id: 'iqc',
+        label: 'IQC (Quality Control)',
+        icon: 'shield',
+        phase: 3,
+        implemented: true,
+        allowedRoles: ['admin', 'quality', 'stores', 'purchase'],
+        description: 'Inspect pending GRNs, record accepted and rejected quantities, and log rejection reasons.',
+        collections: [COLLECTIONS.IQC, COLLECTIONS.GRN, COLLECTIONS.REJECTIONS],
+        rules: [
+          'CRITICAL: IQC alone must NOT increase raw material stock.',
+          'Accepted quantity becomes eligible for Raw Material Inward by Stores.',
+          'Rejected quantity is routed to the Rejections & Returns workflow.',
+        ],
+      },
+      {
+        id: 'raw-stock',
+        label: 'Raw Material Inventory',
+        icon: 'database',
+        phase: 3,
+        implemented: true,
+        allowedRoles: ['admin', 'stores', 'quality', 'production', 'accounts'],
+        description: 'Inward IQC-accepted stock by batch and storage bin, and inspect the immutable stock ledger.',
+        collections: [COLLECTIONS.RAW_STOCK, COLLECTIONS.RAW_LOG, COLLECTIONS.IQC],
+        rules: [
+          'Raw Material Inward is the step that increases available raw stock.',
+          'Every stock balance update must write an immutable entry in rawLog.',
+          'Stock can never become negative.',
+        ],
+      },
+      {
+        id: 'rejections',
+        label: 'Rejections & Returns',
+        icon: 'alert',
+        phase: 3,
+        implemented: true,
+        allowedRoles: ['admin', 'quality', 'stores', 'purchase', 'production'],
+        description: 'Track IQC-rejected goods and handle approval-based returns of unused issued material.',
+        collections: [COLLECTIONS.REJECTIONS, COLLECTIONS.RAW_STOCK, COLLECTIONS.RAW_LOG],
+        rules: [
+          'All rejection records require a reason.',
+          'Unused production material returns require approval before crediting stock.',
+        ],
+      },
+    ],
+  },
+  {
+    label: 'Manufacturing & Dispatch',
+    items: [
+      {
+        id: 'production',
+        label: 'Production / Work Orders',
+        icon: 'factory',
+        phase: 4,
+        implemented: true,
+        allowedRoles: ['admin', 'production', 'stores', 'quality', 'accounts'],
+        description: 'Create work orders (WO-0001), calculate BOM demand, and track WIP, Hold, Completed, or Cancelled.',
+        collections: [COLLECTIONS.PRODUCTION_ORDERS, COLLECTIONS.BOMS, COLLECTIONS.COUNTERS],
+        rules: ['Work orders link directly to Material Requests and Finished Goods completion.'],
+      },
+      {
+        id: 'mr',
+        label: 'Material Request (MR)',
+        icon: 'clipboard',
+        phase: 4,
+        implemented: true,
+        allowedRoles: ['admin', 'production', 'stores'],
+        description: 'Raise material requests (MR-0001) against a work order and check live available raw stock.',
+        collections: [COLLECTIONS.MR, COLLECTIONS.MR_ITEMS, COLLECTIONS.RAW_STOCK],
+        rules: ['MR status progresses from Pending → Partially Fulfilled → Fulfilled.'],
+      },
+      {
+        id: 'material-issue',
+        label: 'Material Issue',
+        icon: 'arrowRight',
+        phase: 4,
+        implemented: true,
+        allowedRoles: ['admin', 'stores', 'production'],
+        description: 'Issue raw stock against approved MRs using atomic Firestore transactions.',
+        collections: [COLLECTIONS.MR, COLLECTIONS.MR_ITEMS, COLLECTIONS.RAW_STOCK, COLLECTIONS.RAW_LOG],
+        rules: [
+          'Uses Firestore transactions to prevent double issuing and negative stock.',
+          'Records batch, storage bin, quantity, and receiving employee.',
+        ],
+      },
+      {
+        id: 'finished-goods',
+        label: 'Finished Goods (FG)',
+        icon: 'checkCircle',
+        phase: 5,
+        implemented: true,
+        allowedRoles: ['admin', 'production', 'stores', 'dispatch', 'accounts'],
+        description: 'Record completed production, generate unique serial numbers, and inward into FG inventory.',
+        collections: [COLLECTIONS.FG_STOCK, COLLECTIONS.FG_LOG, COLLECTIONS.PRODUCTION_ORDERS],
+        rules: ['FG Inward increases finished goods stock and appends an immutable fgLog record.'],
+      },
+      {
+        id: 'dispatch',
+        label: 'Sales Dispatch / GDN',
+        icon: 'send',
+        phase: 5,
+        implemented: true,
+        allowedRoles: ['admin', 'dispatch', 'stores', 'accounts'],
+        description: 'Create customer dispatch requests, verify FG stock, and generate sequential GDNs (GD-0001).',
+        collections: [COLLECTIONS.SALES_DISPATCH, COLLECTIONS.GDN, COLLECTIONS.FG_STOCK, COLLECTIONS.FG_LOG],
+        rules: ['GDN dispatch atomically decreases finished goods stock and writes fgLog.'],
+      },
+    ],
+  },
+  {
+    label: 'Insights & Training',
+    items: [
+      {
+        id: 'reports',
+        label: 'Reports & CSV Export',
+        icon: 'chart',
+        phase: 6,
+        implemented: true,
+        allowedRoles: ['admin', 'accounts', 'purchase', 'stores', 'quality', 'production', 'dispatch'],
+        description: 'Filterable reports for PO, GRN, IQC, raw stock, issue, production, FG, dispatch, and rejections.',
+        collections: [COLLECTIONS.PURCHASE_ORDERS, COLLECTIONS.GRN, COLLECTIONS.IQC, COLLECTIONS.RAW_LOG, COLLECTIONS.FG_LOG],
+        rules: ['Supports CSV export for offline analysis and auditing practice.'],
+      },
+      {
+        id: 'training',
+        label: 'Training Scenarios',
+        icon: 'graduation',
+        phase: 6,
+        implemented: true,
+        allowedRoles: ['all'],
+        description: 'Step-by-step guided exercises (1 to 10) covering PO through GDN with department & Firestore impact.',
+        collections: [COLLECTIONS.AUDIT_LOGS],
+        rules: ['Includes Reset Demo Data tool for Administrators on the shared training dataset.'],
+      },
+      {
+        id: 'admin',
+        label: 'Admin & Diagnostics',
+        icon: 'settings',
+        phase: 6,
+        implemented: true,
+        allowedRoles: ['admin'],
+        description: 'Inspect users/roles, document counters, audit logs, stock reconciliation, and invalid data checks.',
+        collections: [COLLECTIONS.USERS, COLLECTIONS.COUNTERS, COLLECTIONS.AUDIT_LOGS],
+        rules: ['No unrestricted deletion or editing of immutable stock ledgers.'],
+      },
+    ],
+  },
+];
+
+export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
+
+export function getNavItemById(id) {
+  return ALL_NAV_ITEMS.find((item) => item.id === id) || ALL_NAV_ITEMS[0];
+}
