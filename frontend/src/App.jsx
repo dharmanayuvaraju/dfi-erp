@@ -178,12 +178,20 @@ function ErpAppShell() {
 }
 
 export default function App() {
+  const [splashId, setSplashId] = useState(1);
   const [showSplash, setShowSplash] = useState(true);
+
+  const triggerSplash = useCallback(() => {
+    setSplashId((n) => n + 1);
+    setShowSplash(true);
+  }, []);
 
   return (
     <ToastProvider>
-      <AuthProvider>
-        {showSplash && <StartupSplash onDone={() => setShowSplash(false)} />}
+      <AuthProvider onAuthTransition={triggerSplash}>
+        {showSplash && (
+          <StartupSplash key={splashId} onDone={() => setShowSplash(false)} />
+        )}
         <div className="app-fade-in">
           <ErpAppShell />
         </div>

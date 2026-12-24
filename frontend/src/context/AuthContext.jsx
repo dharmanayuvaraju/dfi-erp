@@ -11,7 +11,7 @@ import {
 } from '../../../backend/services/authService';
 import { AuthContext } from './useAuth';
 
-export function AuthProvider({ children }) {
+export function AuthProvider({ children, onAuthTransition }) {
   const [firebaseUser, setFirebaseUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -42,6 +42,7 @@ export function AuthProvider({ children }) {
     setAuthError('');
     const p = await signInErpUser(email, password);
     setProfile(p);
+    onAuthTransition?.('signin');
     return p;
   }
 
@@ -49,6 +50,7 @@ export function AuthProvider({ children }) {
     setAuthError('');
     const p = await signInOrCreateDemoAccount(account);
     setProfile(p);
+    onAuthTransition?.('signin');
     return p;
   }
 
@@ -56,6 +58,7 @@ export function AuthProvider({ children }) {
     setAuthError('');
     const p = await registerErpUser(payload);
     setProfile(p);
+    onAuthTransition?.('signin');
     return p;
   }
 
@@ -63,6 +66,7 @@ export function AuthProvider({ children }) {
     await signOutErpUser(profile);
     setProfile(null);
     setFirebaseUser(null);
+    onAuthTransition?.('signout');
   }
 
   const value = {

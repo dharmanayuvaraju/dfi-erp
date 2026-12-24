@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import DreamflyLogo from './DreamflyLogo';
 
 /**
- * Full-screen startup splash animation shown on every initial open and browser
- * refresh. Smoothly fades out after ~1.95s (or earlier if clicked).
+ * Full-screen startup splash animation shown on every initial open, browser
+ * refresh, sign-in, and sign-out. Smoothly fades out after ~1.95s (or earlier if clicked).
  */
 export default function StartupSplash({ onDone }) {
   const [fading, setFading] = useState(false);
   const onDoneRef = useRef(onDone);
+  const dismissTimerRef = useRef(null);
 
   useEffect(() => {
     onDoneRef.current = onDone;
@@ -20,7 +21,8 @@ export default function StartupSplash({ onDone }) {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         setFading(true);
-        setTimeout(() => onDoneRef.current?.(), 250);
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = setTimeout(() => onDoneRef.current?.(), 250);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -28,6 +30,7 @@ export default function StartupSplash({ onDone }) {
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);
+      clearTimeout(dismissTimerRef.current);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
@@ -35,7 +38,8 @@ export default function StartupSplash({ onDone }) {
   function handleDismiss() {
     if (fading) return;
     setFading(true);
-    setTimeout(() => onDoneRef.current?.(), 300);
+    clearTimeout(dismissTimerRef.current);
+    dismissTimerRef.current = setTimeout(() => onDoneRef.current?.(), 300);
   }
 
   return (
