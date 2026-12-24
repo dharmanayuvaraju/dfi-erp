@@ -42,7 +42,6 @@ export function AuthProvider({ children, onAuthTransition }) {
     setAuthError('');
     const p = await signInErpUser(email, password);
     setProfile(p);
-    onAuthTransition?.('signin');
     return p;
   }
 
@@ -50,7 +49,6 @@ export function AuthProvider({ children, onAuthTransition }) {
     setAuthError('');
     const p = await signInOrCreateDemoAccount(account);
     setProfile(p);
-    onAuthTransition?.('signin');
     return p;
   }
 
@@ -58,7 +56,6 @@ export function AuthProvider({ children, onAuthTransition }) {
     setAuthError('');
     const p = await registerErpUser(payload);
     setProfile(p);
-    onAuthTransition?.('signin');
     return p;
   }
 

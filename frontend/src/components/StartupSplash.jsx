@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import DreamflyLogo from './DreamflyLogo';
 
 /**
- * Full-screen startup splash animation shown on every initial open, browser
- * refresh, sign-in, and sign-out. Smoothly fades out after ~1.95s (or earlier if clicked).
+ * Full-screen startup splash animation shown on initial open, browser
+ * refresh, and sign-out. Smoothly fades out after ~1.95s (or earlier if clicked).
  */
 export default function StartupSplash({ onDone }) {
   const [fading, setFading] = useState(false);
