@@ -1,94 +1,106 @@
-# Manufacturing ERP — Company Workflow Training Simulator
+# DFI Manufacturing ERP — Company Workflow Training Simulator
 
-A beginner-friendly, **local-only** manufacturing ERP training application built with **React + Vite + Firebase Auth + Cloud Firestore + Firebase Emulator Suite**.
+A beginner-friendly **Manufacturing ERP Training Simulator** built with **React + Vite + Firebase Authentication + Cloud Firestore + Firebase Hosting** using completely fictional company data.
 
-> **Safety First:** This project uses the official `demo-` project ID (`demo-dfi-erp-training`). It connects **only** to your local Firebase Emulator Suite (`127.0.0.1`), contains zero real credentials or production data, and must **never** be deployed to a company or personal production Firebase project.
+- **Live Deployed App:** [https://erp-training-dummy.web.app](https://erp-training-dummy.web.app) *(also served at [https://erp-training-dummy.firebaseapp.com](https://erp-training-dummy.firebaseapp.com))*
+- **GitHub Repository:** [https://github.com/dharmanayuvaraju/dfi-erp](https://github.com/dharmanayuvaraju/dfi-erp)
+- **Firebase Cloud Project:** `erp-training-dummy` ([Firebase Console](https://console.firebase.google.com/project/erp-training-dummy/overview))
+
+> **Training Safety Notice:** This project uses the dedicated dummy Firebase Cloud project (`erp-training-dummy`) and strictly fictional data (`@gmail.com` demo accounts, dummy vendors, and sample battery pack SKUs). Never add production credentials or real company records.
 
 ---
 
-## Development Status — All 6 Phases Complete!
+## Live Deployment & Modules
 
-- **Phase 1 (Done):** Project setup, Firebase Emulator / Cloud dual config, Firestore Security Rules, 7-role login (dummy `@gmail.com` accounts), ERP shell, and live Dashboard.
-- **Phase 2 (Done):** Item Master / SKU (duplicate prevention), Suppliers, Purchase Orders (`PO-0001`), and GRN (`GR-0001`, no stock impact).
-- **Phase 3 (Done):** IQC inspection (no stock impact), Raw Material Inward (batch/bin + `rawLog`), Rejections, and approval-based Material Returns.
-- **Phase 4 (Done):** Bill of Materials (BOM) calculator, Production / Work Orders (`WO-0001`), Material Requests (`MR-0001` + `mrItems`), and atomic Material Issue.
-- **Phase 5 (Done):** Finished Goods Inward (unique serial numbers + `fgLog`), Sales Dispatch Requests (`DSP-0001`), and atomic GDN (`GD-0001`).
-- **Phase 6 (Done):** 9 filterable Reports with CSV export, Admin Diagnostics & Stock Reconciliation, Read-Only Firestore Browser, Audit Logs, and 10 Guided Training Scenarios with emulator-only Reset Demo Data.
+- **Phase 1 — Foundation:** Firebase Cloud configuration, Firestore Security Rules, 7-role RBAC login, Dreamfly Innovations branding, and live executive dashboard.
+- **Phase 2 — Procurement & Receiving:** Item Master / SKU (duplicate prevention), Suppliers, sequential Purchase Orders (`PO-0001`), and GRN (`GR-0001`, without stock mutation).
+- **Phase 3 — Quality & Raw Inventory:** IQC inspection (`IQC-0001`), Raw Material Inward (batch/bin + `rawLog` ledger), Rejections (`REJ-0001`), and approval-based Material Returns (`RET-0001`).
+- **Phase 4 — Production & Issue:** Bill of Materials (BOM) calculator, Work Orders (`WO-0001`), single-open Material Requests (`MR-0001` + `mrItems`), and transactional Material Issue.
+- **Phase 5 — Finished Goods & Dispatch:** Finished Goods Inward with unique serial numbers (`FG-DFI-BP-0001`) + `fgLog`, Sales Dispatch Requests (`DSP-0001`), and transactional GDN dispatch (`GD-0001`).
+- **Phase 6 — Reporting, Diagnostics & Training:** 9 CSV-exportable reports, live `onSnapshot` subscriptions, reference & counter diagnostics, audited admin repairs (`DATA_REPAIR`), audited full dataset reset (`DEMO_DATA_RESET`), immutable audit logs, and 10 interactive training scenarios.
+
+---
+
+## Project Folder Structure
+
+```text
+my-firebase-project/
+├── frontend/                  # React UI, styles, pages, components, context & public assets
+│   ├── public/
+│   │   └── favicon.svg
+│   ├── src/
+│   │   ├── components/        # Layout, Sidebar, Topbar, DreamflyLogo, StartupSplash, ConfirmDialog, etc.
+│   │   ├── constants/         # Navigation module definitions & RBAC roles
+│   │   ├── context/           # AuthContext & ToastContext providers
+│   │   ├── pages/             # All 18 ERP pages (Dashboard, PO, GRN, IQC, Inventory, WO, MR, GDN, Admin, Training...)
+│   │   ├── styles/            # ERP design system & animations (erp.css)
+│   │   ├── utils/             # Shared date/clock & work-order label formatters
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   └── index.html
+├── backend/
+│   └── services/              # 20 modular ERP business logic, transaction, diagnostic & seed services
+├── firebase/
+│   ├── collections.js         # Central Firestore collection name constants
+│   ├── config.js              # Firebase Auth & Cloud Firestore initialization
+│   ├── firestore.indexes.json # Firestore composite indexes
+│   ├── firestore.rules        # Role-based Firestore Security Rules
+│   └── realtime.js            # Shared Firestore onSnapshot subscription helper
+├── firebase.json              # Hosting (dist/) & Firestore rules/indexes config
+├── vite.config.js             # Vite build/dev config (root = frontend, build -> dist/)
+├── eslint.config.js           # ESLint configuration
+├── .env.example               # Template for Firebase Web App config (copy to .env.local)
+└── package.json
+```
 
 ---
 
 ## 1. Prerequisites
 
 - **Node.js** (v18+ recommended)
-- **Java JDK** (required by the local Firestore Emulator)
-- **Firebase CLI** (`npm install -g firebase-tools`)
+- **Firebase CLI** (`npm install -g firebase-tools`) for deploying updates to `erp-training-dummy`
 
 ---
 
-## 2. How to Install & Run Locally
+## 2. Configure, Build & Deploy
 
-Open two terminals inside `my-firebase-project/`.
+1. Clone the repository and install dependencies:
+   ```bash
+   git clone https://github.com/dharmanayuvaraju/dfi-erp.git
+   cd dfi-erp
+   npm install
+   ```
 
-### Terminal 1 — Start Firebase Emulator Suite
-```powershell
-cd "c:\Users\user\Desktop\firestore emulator setup\my-firebase-project"
-firebase emulators:start --project demo-dfi-erp-training
-```
-*(Or using the npm script: `npm.cmd run emulators` — on PowerShell where `.ps1` scripts are restricted, use `npm.cmd` and `firebase.cmd`.)*
+2. Create `.env.local` from `.env.example` and fill in your Firebase Cloud Web App keys from [Firebase Console → Project Settings](https://console.firebase.google.com/project/erp-training-dummy/settings/general):
+   ```bash
+   cp .env.example .env.local
+   ```
+   *(`.env.local` is git-ignored via `.gitignore` and must never be committed.)*
 
-Want to keep your dummy data between restarts?
-```powershell
-firebase.cmd emulators:start --project demo-dfi-erp-training --import=./emulator-data --export-on-exit=./emulator-data
-```
+3. Lint, build, and deploy to Firebase Hosting & Firestore Rules:
+   ```bash
+   npm run lint
+   npm run build
+   firebase deploy --only hosting,firestore:rules --project erp-training-dummy
+   ```
 
-Emulator ports configured in `firebase.json`:
-| Service | URL |
-|---|---|
-| Emulator UI (Inspect Auth & Firestore) | http://127.0.0.1:4000 |
-| Auth Emulator | http://127.0.0.1:9099 |
-| Firestore Emulator | http://127.0.0.1:8080 |
-| Hosting Emulator (local preview only) | http://127.0.0.1:5000 |
-
-### Terminal 2 — Start the Frontend App
-```powershell
-cd "c:\Users\user\Desktop\firestore emulator setup\my-firebase-project"
-npm.cmd install   # only needed if node_modules is missing
-npm.cmd run dev
-```
-Open the Vite URL shown in the terminal (usually http://localhost:5173).
-
-> **Note:** Firebase Hosting is configured in `firebase.json` for learning purposes (`public: "dist"`). **Do not run `firebase deploy`.**
+   *(On Windows PowerShell where `.ps1` script execution is restricted, use `npm.cmd` and `firebase.cmd`.)*
 
 ---
 
-## 3. Test Users & Roles
+## 3. Training Users & Roles
 
-All 7 sample roles are pre-configured on the Login page as **one-click demo cards** (password for all presets: `Training@123`). Clicking a card automatically creates the user in your local Auth Emulator and creates their profile document in `users/{uid}` if it does not exist yet!
+Open **[https://erp-training-dummy.web.app](https://erp-training-dummy.web.app)** and click **Enter training demo** or select any role card on the sign-in page (self-registration is restricted to non-admin roles):
 
 | Role | Display Name | Email | Department |
 |---|---|---|---|
-| `admin` | Aarav Mehta | `admin.erp.demo@gmail.com` | Administration & IT |
+| `admin` | Aarav Mehta | `admin.erp.demo@gmail.com` | Administration & IT *(Full Access & Repairs)* |
 | `purchase` | Priya Nair | `purchase.erp.demo@gmail.com` | Procurement |
 | `stores` | Karthik Rao | `stores.erp.demo@gmail.com` | Warehouse & Inventory |
 | `quality` | Divya Menon | `quality.erp.demo@gmail.com` | Quality Control (IQC) |
 | `production` | Rohan Kulkarni | `production.erp.demo@gmail.com` | Manufacturing Shop Floor |
 | `dispatch` | Sneha Verma | `dispatch.erp.demo@gmail.com` | Shipping & Logistics |
-| `accounts` | Vikram Joshi | `accounts.erp.demo@gmail.com` | Finance & Costing |
-
-You can also create custom fictional accounts from the **Create Test User** tab on the login page.
-
-> **Security Learning Note:** In `firebase/firestore.rules`, first-time client self-assignment of `role` is allowed **only** for local training convenience. In a real production Firebase app, roles must be assigned server-side using Firebase Admin SDK / Custom Claims.
-
----
-
-## 3.5 Clean Project Folder Structure
-
-```text
-my-firebase-project/
-├── frontend/    # React UI: index.html, public/, and src/ (pages, components, context, styles, utils)
-├── backend/     # Business logic & Firestore transactions: backend/services/*
-└── firebase/    # Firebase config, collection names, realtime helpers, rules, and indexes
-```
+| `accounts` | Vikram Joshi | `accounts.erp.demo@gmail.com` | Finance & Costing *(Read-Only)* |
 
 ---
 
@@ -96,70 +108,53 @@ my-firebase-project/
 
 All collection names are defined centrally in [`firebase/collections.js`](firebase/collections.js):
 
-| Collection | Purpose | Ledger / Mutable |
+| Collection | Purpose | Mutability / Rules |
 |---|---|---|
-| `users` | User profiles, role, department, active flag | Mutable (admin controls roles) |
+| `users` | User profiles, role, department, active flag | Role escalation blocked in [`firebase/firestore.rules`](firebase/firestore.rules) |
 | `suppliers` | Fictional vendor master | Master data |
 | `items` | Raw & FG SKUs (`CEL-001`, `CBL-001`, `PCB-001`, `CASE-001`, `FG-DFI-BP`) | Master data |
 | `boms` | Bill of Materials (e.g., DFI Battery Pack recipe) | Master data |
 | `purchaseOrders` | Sequential POs (`PO-0001`, ...) | Transactional |
 | `grn` | Goods Receipt Notes (`GR-0001`, ...) — **no stock change** | Transactional |
-| `iqc` | Incoming Quality Control records — **no stock change** | Transactional |
+| `iqc` | Incoming Quality Control records (`IQC-0001`, ...) — **no stock change** | Transactional |
 | `rawStock` | Current raw stock balance by item, batch, and bin | Balance (never negative) |
-| `rawLog` | Raw material inward/outward ledger | **Append-only (immutable)** |
+| `rawLog` | Raw material inward/outward ledger | Append-only (admin repair/reset audited) |
 | `productionOrders` | Work Orders (`WO-0001`, ...) | Transactional |
-| `mr` / `mrItems` | Material Requests (`MR-0001`, ...) and line items | Transactional |
-| `fgStock` | Current finished goods balance | Balance (never negative) |
-| `fgLog` | Finished goods inward/dispatch ledger | **Append-only (immutable)** |
-| `salesDispatch` | Customer dispatch requests | Transactional |
+| `mr` / `mrItems` | Material Requests (`MR-0001`, ...) and request lines | Transactional |
+| `fgStock` | Finished goods inventory & unique serial numbers | Balance (never negative) |
+| `fgLog` | Finished goods inward/dispatch ledger | Append-only (admin repair/reset audited) |
+| `salesDispatch` | Customer dispatch requests (`DSP-0001`, ...) | Transactional |
 | `gdn` | Goods Dispatch Notes (`GD-0001`, ...) | Transactional |
-| `rejections` | Rejected material & return approvals | Transactional |
-| `counters` | Atomic sequential number counters (`PO`, `GR`, `WO`, `MR`, `GD`) | Transaction counter |
-| `auditLogs` | Every login, seed, and business action | **Append-only (immutable)** |
+| `rejections` | Rejected material (`REJ-0001`) & returns (`RET-0001`) | Transactional |
+| `counters` | Atomic sequential counters (`PO`, `GR`, `IQC`, `REJ`, `RET`, `WO`, `MR`, `DSP`, `GD`, `FG_SERIAL`) | Collision-safe transactions |
+| `auditLogs` | Authentication, business actions, `DATA_REPAIR`, `DEMO_DATA_RESET` | **Strictly immutable (`allow update, delete: if false;`)** |
+| `meta` | Seed version tracking (`seedVersion`) | Admin-managed |
 
 ---
 
 ## 5. Module Workflow & Core Business Rules
 
-```
+```text
 PO (Purchase) → GRN (Stores) → IQC (Quality) → Raw Inward (Stores)
                                                       ↓
 GDN (Dispatch) ← FG Inward (Production) ← Issue (Stores) ← WO / MR (Production)
 ```
 
-1. **GRN ≠ Stock:** Receiving material against a PO records pending inspection; available stock does not change.
-2. **IQC ≠ Stock:** Quality approves/rejects quantities; accepted material becomes eligible for inward, but stock still does not change.
-3. **Raw Inward = +Raw Stock** (creates `rawLog` entry).
-4. **Material Issue = −Raw Stock** (uses Firestore transactions + `rawLog` entry).
-5. **FG Inward = +FG Stock** (creates `fgLog` entry).
-6. **GDN Dispatch = −FG Stock** (creates `fgLog` entry).
+1. **GRN ≠ Stock:** Receiving material against a PO records pending inspection without adding available stock.
+2. **IQC ≠ Stock:** Quality approves/rejects quantities; only accepted material becomes eligible for inward.
+3. **Raw Inward = +Raw Stock** (creates `rawLog` `INWARD` row and updates linked GRN/IQC atomically).
+4. **Material Issue = −Raw Stock** (max one open MR per Work Order; uses Firestore transactions + `rawLog` `ISSUE` row).
+5. **FG Inward = +FG Stock** (requires `Completed` Work Order; allocates unique serial numbers & `fgLog` row).
+6. **GDN Dispatch = −FG Stock** (removes exact dispatched serial numbers atomically & creates `fgLog` row).
 7. **Returns** require approval before crediting stock.
-8. **Ledgers (`rawLog`, `fgLog`, `auditLogs`) are immutable** — enforced in `firebase/firestore.rules` (with admin-only repair/reset paths logged to `auditLogs`).
+8. **Ledgers & Audit Trail:** `auditLogs` is immutable for every role; admin repairs and demo resets write `DATA_REPAIR` and `DEMO_DATA_RESET` audit entries.
 
 ---
 
-## 6. How to Test Phase 1
+## 6. Resetting & Reconciling Demo Data
 
-1. Start Firebase Emulators (`firebase.cmd emulators:start --project demo-dfi-erp-training`).
-2. Start Vite (`npm.cmd run dev`) and open the app.
-3. On the Login screen, click **Admin (Aarav Mehta)**.
-4. Verify in Emulator UI (`http://127.0.0.1:4000`):
-   - **Authentication tab:** `admin@dfi-training.local` was created.
-   - **Firestore tab:** `users/{uid}` and `auditLogs/{id}` (`USER_PROFILE_CREATED`, `USER_LOGIN`) were created.
-5. On the Dashboard, click **Seed Sample Demo Data** and confirm.
-6. Refresh and verify:
-   - KPI cards update live (Raw stock = `278`, FG stock = `14`, Pending POs = `2`, Pending GRNs = `1`, Pending IQCs = `1`, Active WOs = `1`, Pending MRs = `1`, Pending Dispatches = `1`).
-   - Low-Stock Alerts show `CASE-001` as **Out of Stock**, `CEL-001` & `PCB-001` as **Low Stock**, and `CBL-001` as **Healthy**.
-   - Recent Activities shows `DEMO_DATA_SEEDED` and your login events.
-7. Sign out and sign in as **Purchase (`Priya Nair`)**:
-   - Confirm modules like **IQC**, **Material Issue**, and **Admin & Diagnostics** show lock icons and display the **Access Restricted** RBAC screen when clicked.
-   - Confirm dashboard KPIs that require other departments show **Role-limited** instead of throwing errors.
+Sign in as **Admin** on [https://erp-training-dummy.web.app](https://erp-training-dummy.web.app) and open **Admin & Diagnostics** (or **Training Scenarios**):
 
----
-
-## 7. How to Reset Dummy Data Safely
-
-Because everything runs in the **local** Firebase Emulator Suite:
-- **Full clean reset:** Stop the emulator (`Ctrl+C`) and restart **without** `--import`. Both Auth users and Firestore documents start completely empty.
-- **If using `--import=./emulator-data`:** Stop the emulator, delete the local `./emulator-data` folder inside `my-firebase-project/`, and restart the emulator.
-- In Phase 6, a dedicated in-app **Reset Demo Data** button will also be added to the Training section (emulator-only).
+1. Click **Reset Demo Data**, read the warning, and type `RESET` to confirm.
+2. Before modifying Firestore, the app verifies the staged dataset with full diagnostics, clears all training documents & ledgers, writes clean opening `INWARD` (`OPENING-DEMO`) ledger entries, aligns all `counters` (including `FG_SERIAL`), and records a `DEMO_DATA_RESET` audit log.
+3. Click **Run Diagnostics** anytime to verify reference integrity, supplier matching, serial counts, counters, and raw/FG ledger reconciliation.
