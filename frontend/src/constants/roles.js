@@ -5,10 +5,7 @@
 // while defining all 6 Round 6 role templates for User Management & RBAC.
 // =============================================================================
 
-import {
-  canUserCost,
-  hasModeAccess,
-} from '../../../backend/services/accessControlService';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 
 export const DEMO_PASSWORD = 'Training@123';
 
@@ -147,19 +144,8 @@ export const DEMO_ACCOUNTS = [
   },
 ];
 
-export function canRoleAccess(userRole, allowedRoles) {
-  if (!userRole) return false;
-  if (userRole === 'admin') return true;
-  if (!allowedRoles || allowedRoles.includes('all')) return true;
-  return allowedRoles.includes(userRole);
-}
-
 export function canProfileAccessModule(profile, moduleItem) {
   if (!profile || !moduleItem) return false;
-  if (moduleItem.requiresCanCost && !canUserCost(profile)) {
-    return false;
-  }
-  if (profile.role === 'admin') return true;
   if (!moduleItem.requiredMode || moduleItem.requiredMode === 'ALL') {
     return true;
   }

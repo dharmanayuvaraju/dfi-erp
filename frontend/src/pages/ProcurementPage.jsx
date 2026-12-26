@@ -12,8 +12,7 @@ import {
 } from '../../../backend/services/testDataService';
 import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
-import { canUserCost } from '../../../backend/services/accessControlService';
+import { canUserCost, hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatInr } from '../utils/formatters';
@@ -34,7 +33,7 @@ function makeEmptyLine() {
 export default function ProcurementPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canCreate = canRoleAccess(role, ['purchase']);
+  const canCreate = role !== 'accounts' && hasModeAccess(profile, ['Procurement', 'Admin']);
   const showCost = canUserCost(profile);
 
   const [orders, setOrders] = useState([]);

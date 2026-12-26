@@ -8,10 +8,9 @@ import { getSerialRulesConfig } from '../../../backend/services/configService';
 import { listGrns } from '../../../backend/services/grnService';
 import { listRawLog } from '../../../backend/services/inventoryService';
 import { computeFgLotValue } from '../../../backend/services/costingService';
-import { canUserCost } from '../../../backend/services/accessControlService';
+import { canUserCost, hasModeAccess } from '../../../backend/services/accessControlService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import {
@@ -25,9 +24,9 @@ import Icon from '../components/Icon';
 export default function FinishedGoodsPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canInward = canRoleAccess(role, ['production', 'stores']);
-  const canViewLog = canRoleAccess(role, ['production', 'stores', 'dispatch', 'accounts']);
-  const canViewWo = canRoleAccess(role, ['production', 'stores', 'quality', 'dispatch', 'accounts']);
+  const canInward = role !== 'accounts' && hasModeAccess(profile, ['Finished Goods', 'Admin']);
+  const canViewLog = true;
+  const canViewWo = true;
   const showCost = canUserCost(profile);
 
   const [tab, setTab] = useState('stock');

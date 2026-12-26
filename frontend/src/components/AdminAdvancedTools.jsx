@@ -33,10 +33,14 @@ import {
 } from '../../../backend/services/configService';
 import { updateUserRoleAndStatus } from '../../../backend/services/adminService';
 import {
+  ALL_ATTENTION_CARDS,
   ALL_MODES,
   ALL_REPORT_KEYS,
+  ATTENTION_CARD_KEYS,
+  computeDefaultAttentionCards,
   getDefaultCanCostForRole,
   getTemplateModesForRole,
+  MODE_PAGE_HINTS,
 } from '../../../backend/services/accessControlService';
 import { exportRowsToCsv } from '../../../backend/services/reportService';
 import { formatFirebaseError } from '../../../backend/services/authService';
@@ -917,6 +921,12 @@ export function BulkExportNotifyPanel() {
           </div>
         </div>
 
+        {!isAdmin && (
+          <div className="alert alert-danger" style={{ marginTop: 10 }}>
+            Commit &amp; Undo for <code>bulkImports</code> require the <strong>admin</strong> role (current role: <code>{role || 'unknown'}</code>). You opened Settings via the <code>Admin</code> mode, so Firestore Security Rules block bulk import writes.
+          </div>
+        )}
+
         <textarea
           rows={4}
           style={{ width: '100%', marginTop: 10, fontFamily: 'monospace' }}
@@ -1028,6 +1038,11 @@ export function BulkExportNotifyPanel() {
           <p className="muted">
             Runs via scheduled Cloud Function every 15 minutes, posting at most once per IST day per alert kind.
           </p>
+          {!isAdmin && (
+            <div className="alert alert-danger" style={{ marginTop: 8 }}>
+              Saving <code>config</code> requires the <strong>admin</strong> role (current role: <code>{role || 'unknown'}</code>). Mode <code>Admin</code> grants read access only.
+            </div>
+          )}
           <form onSubmit={handleSaveNotify}>
             <label className="checkbox-pill" style={{ marginTop: 8 }}>
               <input
@@ -1097,22 +1112,34 @@ export function BulkExportNotifyPanel() {
 }
 
 // =============================================================================
-// 5. Round 6 User Permissions & 28-Mode / Per-Report / canCost Matrix
+// 5. Round 6 User Permissions & 28-Mode / Per-Report / canCost / attentionCards Matrix
 // =============================================================================
 function buildDraftForUser(u) {
   if (!u) return null;
+  const hasSavedModes = Array.isArray(u.allowedModes);
+  const initialModes = hasSavedModes
+    ? [...u.allowedModes]
+    : getTemplateModesForRole(u.role);
+  const hasSavedCardKeys =
+    Array.isArray(u.attentionCards) &&
+    (u.attentionCards.length === 0 ||
+      u.attentionCards.some((k) => ATTENTION_CARD_KEYS.includes(k)));
   return {
+    uid: u.uid,
     role: u.role || 'user',
     active: u.active !== false,
+    hasSavedModes,
     canCost: typeof u.canCost === 'boolean' ? u.canCost : getDefaultCanCostForRole(u.role),
     stockCsv: u.stockCsv !== false,
-    allowedModes: Array.isArray(u.allowedModes)
-      ? [...u.allowedModes]
-      : getTemplateModesForRole(u.role),
+    allowedModes: initialModes,
     restrictReports: Array.isArray(u.allowedReports),
     allowedReports: Array.isArray(u.allowedReports)
       ? [...u.allowedReports]
       : ALL_REPORT_KEYS.map((r) => r.key),
+    matchAttentionToModes: !hasSavedCardKeys,
+    attentionCards: hasSavedCardKeys
+      ? [...u.attentionCards]
+      : computeDefaultAttentionCards(initialModes),
   };
 }
 
@@ -1120,22 +1147,67 @@ export function UserPermissionsMatrix({ users, onReload }) {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
   const isAdmin = role === 'admin';
-  const [selectedUid, setSelectedUid] = useState(users[0]?.uid || '');
-  const [draft, setDraft] = useState(() => buildDraftForUser(users[0] || null));
+
+  const sortedUsers = [...users].sort((a, b) =>
+    String(a.role || '').localeCompare(String(b.role || '')) ||
+    String(a.email || '').localeCompare(String(b.email || ''))
+  );
+
+  const [selectedUid, setSelectedUid] = useState('');
+  const [draftState, setDraftState] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  const selectedUser = users.find((u) => u.uid === selectedUid) || users[0] || null;
+  const selectedUser =
+    sortedUsers.find((u) => u.uid === selectedUid) || sortedUsers[0] || null;
+  const draft =
+    draftState && selectedUser && draftState.uid === selectedUser.uid
+      ? draftState
+      : buildDraftForUser(selectedUser);
+
+  const setDraft = (updater) => {
+    setDraftState((prev) => {
+      const base =
+        prev && selectedUser && prev.uid === selectedUser.uid
+          ? prev
+          : buildDraftForUser(selectedUser);
+      if (!base) return null;
+      return typeof updater === 'function' ? updater(base) : updater;
+    });
+  };
 
   function handleSelectUser(uid) {
     setSelectedUid(uid);
-    const nextUser = users.find((u) => u.uid === uid) || null;
-    setDraft(buildDraftForUser(nextUser));
+    const nextUser = sortedUsers.find((u) => u.uid === uid) || null;
+    setDraftState(buildDraftForUser(nextUser));
+  }
+
+  function handleApplyRoleTemplate() {
+    if (!draft) return;
+    const templateModes = getTemplateModesForRole(draft.role);
+    setDraft((p) => ({
+      ...p,
+      canCost: getDefaultCanCostForRole(p.role),
+      allowedModes: templateModes,
+      attentionCards: p.matchAttentionToModes
+        ? computeDefaultAttentionCards(templateModes)
+        : p.attentionCards,
+    }));
   }
 
   async function handleSave() {
     if (!selectedUser || !draft) return;
+    if (!isAdmin) {
+      showToast(
+        `Cannot save users: your role is "${role}". Saving users/{uid} requires the admin role.`,
+        'error'
+      );
+      return;
+    }
     setSaving(true);
     try {
+      const nextAttentionCards = draft.matchAttentionToModes
+        ? computeDefaultAttentionCards(draft.allowedModes)
+        : draft.attentionCards;
       await updateUserRoleAndStatus(
         selectedUser,
         {
@@ -1145,10 +1217,15 @@ export function UserPermissionsMatrix({ users, onReload }) {
           stockCsv: draft.stockCsv,
           allowedModes: draft.allowedModes,
           allowedReports: draft.restrictReports ? draft.allowedReports : null,
+          attentionCards: nextAttentionCards,
         },
         profile
       );
-      showToast(`Saved permissions for ${selectedUser.email}.`, 'success');
+      showToast(
+        `Saved permissions (${draft.allowedModes.length} mode(s), canCost=${draft.canCost}) for ${selectedUser.email}.`,
+        'success'
+      );
+      setDraftState(null);
       await onReload();
     } catch (err) {
       showToast(formatFirebaseError(err), 'error');
@@ -1161,21 +1238,30 @@ export function UserPermissionsMatrix({ users, onReload }) {
     <section className="panel" style={{ marginTop: 14 }}>
       <div className="panel-header">
         <div>
-          <h3>28-Mode Access, Per-Report, `canCost` &amp; `stockCsv` Overrides</h3>
+          <h3>Users &amp; Modes: 28-Mode Access, Per-Report, `canCost`, `stockCsv` &amp; `attentionCards`</h3>
           <p className="muted">
-            Role templates provide starting modes; ticking modes overrides per user. Unset report list = all reports; saved list (even empty) = exact reports.
+            <code>users/{'{uid}'}.allowedModes[]</code> is the single source of truth for pages (Sidebar &amp; Route Guard).{' '}
+            <code>role</code> only seeds a template when a user&apos;s array has never been saved.
           </p>
         </div>
         {!isAdmin && (
-          <span className="badge badge-rose">Admin Role Required (Manager View Only)</span>
+          <span className="badge badge-rose">Admin Role Required (Read-Only View)</span>
         )}
       </div>
+
+      {!isAdmin && (
+        <div className="alert alert-danger" style={{ marginTop: 10 }}>
+          Settings are visible because you hold the <code>Admin</code> mode, but your role is{' '}
+          <strong>{role || 'unknown'}</strong>. Only the <strong>admin</strong> role can write to{' '}
+          <code>users/{'{uid}'}</code> or <code>config</code>.
+        </div>
+      )}
 
       <div className="form-grid-3" style={{ marginTop: 10 }}>
         <div className="form-group">
           <label>Select User Profile</label>
           <select value={selectedUser?.uid || ''} onChange={(e) => handleSelectUser(e.target.value)}>
-            {users.map((u) => (
+            {sortedUsers.map((u) => (
               <option key={u.uid} value={u.uid}>
                 {u.displayName} ({u.email}) — {u.role}
               </option>
@@ -1185,24 +1271,33 @@ export function UserPermissionsMatrix({ users, onReload }) {
         {draft && (
           <>
             <div className="form-group">
-              <label>Role Template</label>
-              <select
-                value={draft.role}
-                disabled={!isAdmin}
-                onChange={(e) => {
-                  const r = e.target.value;
-                  setDraft((p) => ({
-                    ...p,
-                    role: r,
-                    canCost: getDefaultCanCostForRole(r),
-                    allowedModes: getTemplateModesForRole(r),
-                  }));
-                }}
-              >
-                {ROLE_LIST.map((r) => (
-                  <option key={r.id} value={r.id}>{r.label} ({r.id})</option>
-                ))}
-              </select>
+              <label>Role (separate from modes)</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <select
+                  value={draft.role}
+                  disabled={!isAdmin}
+                  onChange={(e) => {
+                    const r = e.target.value;
+                    setDraft((p) => ({
+                      ...p,
+                      role: r,
+                    }));
+                  }}
+                >
+                  {ROLE_LIST.map((r) => (
+                    <option key={r.id} value={r.id}>{r.label} ({r.id})</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-xs"
+                  disabled={!isAdmin}
+                  onClick={handleApplyRoleTemplate}
+                  title="Overwrite ticked modes with this role's template"
+                >
+                  Apply Role Template
+                </button>
+              </div>
             </div>
             <div className="form-group" style={{ display: 'flex', gap: 10, alignItems: 'center', paddingTop: 18 }}>
               <label className="checkbox-pill">
@@ -1231,26 +1326,49 @@ export function UserPermissionsMatrix({ users, onReload }) {
       {draft && (
         <>
           <div style={{ marginTop: 12 }}>
-            <strong style={{ fontSize: 12 }}>Allowed Modes ({draft.allowedModes.length} / {ALL_MODES.length})</strong>
+            <strong style={{ fontSize: 12 }}>
+              Allowed Modes ({draft.allowedModes.length} / {ALL_MODES.length})
+              {!draft.hasSavedModes && ' — seeded from role template (unsaved)'}
+            </strong>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-              {ALL_MODES.map((mode) => (
-                <label key={mode} className="checkbox-pill">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={draft.allowedModes.includes(mode)}
-                    onChange={() =>
-                      setDraft((p) => ({
-                        ...p,
-                        allowedModes: p.allowedModes.includes(mode)
-                          ? p.allowedModes.filter((x) => x !== mode)
-                          : [...p.allowedModes, mode],
-                      }))
-                    }
-                  />
-                  <span>{mode}</span>
-                </label>
-              ))}
+              {ALL_MODES.map((mode) => {
+                const hint = MODE_PAGE_HINTS[mode] || '';
+                const shortHint =
+                  hint && hint.toLowerCase() !== mode.toLowerCase()
+                    ? hint.replace(/\s*\([^)]*\)\s*/g, '')
+                    : '';
+                return (
+                  <label key={mode} className="checkbox-pill" title={hint || mode}>
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.allowedModes.includes(mode)}
+                      onChange={() =>
+                        setDraft((p) => {
+                          const nextModes = p.allowedModes.includes(mode)
+                            ? p.allowedModes.filter((x) => x !== mode)
+                            : [...p.allowedModes, mode];
+                          return {
+                            ...p,
+                            allowedModes: nextModes,
+                            attentionCards: p.matchAttentionToModes
+                              ? computeDefaultAttentionCards(nextModes)
+                              : p.attentionCards,
+                          };
+                        })
+                      }
+                    />
+                    <span>
+                      <strong>{mode}</strong>
+                      {shortHint ? (
+                        <span className="muted" style={{ fontSize: 11, marginLeft: 4 }}>
+                          ({shortHint})
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 
@@ -1294,9 +1412,51 @@ export function UserPermissionsMatrix({ users, onReload }) {
             )}
           </div>
 
+          <div style={{ marginTop: 14 }}>
+            <label className="checkbox-pill">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={draft.matchAttentionToModes}
+                onChange={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    matchAttentionToModes: e.target.checked,
+                    attentionCards: e.target.checked
+                      ? computeDefaultAttentionCards(p.allowedModes)
+                      : p.attentionCards,
+                  }))
+                }
+              />
+              <span>Dashboard Attention Cards match allowed modes (uncheck to customize KPI cards)</span>
+            </label>
+            {!draft.matchAttentionToModes && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {ALL_ATTENTION_CARDS.map((card) => (
+                  <label key={card.key} className="checkbox-pill">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={draft.attentionCards.includes(card.key)}
+                      onChange={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          attentionCards: p.attentionCards.includes(card.key)
+                            ? p.attentionCards.filter((x) => x !== card.key)
+                            : [...p.attentionCards, card.key],
+                        }))
+                      }
+                    />
+                    <span>{card.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="form-actions" style={{ marginTop: 12 }}>
             <button type="button" className="btn btn-primary btn-sm" disabled={!isAdmin || saving} onClick={handleSave}>
-              {isAdmin ? 'Save User Permissions' : 'Cannot Save: Admin Role Required'}
+              {saving ? 'Saving...' : isAdmin ? 'Save User Permissions' : 'Cannot Save: Admin Role Required'}
             </button>
           </div>
         </>

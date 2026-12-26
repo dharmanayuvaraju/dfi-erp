@@ -13,7 +13,7 @@ import {
 } from '../../../backend/services/mrService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatUpdatedClock, formatWorkOrderLabel } from '../utils/formatters';
@@ -30,7 +30,7 @@ function statusBadge(status) {
 export default function MrPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canCreate = canRoleAccess(role, ['production']);
+  const canCreate = role !== 'accounts' && hasModeAccess(profile, ['Material Request', 'Admin']);
 
   const [mrs, setMrs] = useState([]);
   const [mrItems, setMrItems] = useState([]);

@@ -306,7 +306,8 @@ export default function CostingPage() {
                 <option value="">-- Choose GRN --</option>
                 {grns.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.grnNumber || g.id} · {g.supplierName} · current {formatInr(g.unitCost)}/unit
+                    {g.grnNumber || g.id} · {g.supplierName}
+                    {hasCostPerm ? ` · current ${formatInr(g.unitCost)}/unit` : ''}
                   </option>
                 ))}
               </select>
@@ -350,14 +351,14 @@ export default function CostingPage() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!isAdmin || !selectedGrn || !costReason.trim() || saving}
+              disabled={!isAdmin || !hasCostPerm || !selectedGrn || !costReason.trim() || saving}
               onClick={() => setConfirmGrnCost(true)}
             >
               Update GRN Cost
             </button>
           </div>
 
-          {selectedGrn?.costHistory?.length > 0 && (
+          {hasCostPerm && selectedGrn?.costHistory?.length > 0 && (
             <div className="table-scroll" style={{ marginTop: 16 }}>
               <table className="data-table">
                 <thead>
@@ -479,7 +480,7 @@ export default function CostingPage() {
               />
             </div>
 
-            {selectedPoId && (
+            {hasCostPerm && selectedPoId && (
               <div className="info-callout" style={{ marginTop: 12 }}>
                 <Icon name="info" size={16} />
                 <span>
@@ -558,13 +559,15 @@ export default function CostingPage() {
                               type="number"
                               step="0.01"
                               min="0"
-                              value={obEdits[r.grnId] ?? ''}
+                              disabled={!hasCostPerm}
+                              value={hasCostPerm ? (obEdits[r.grnId] ?? '') : ''}
+                              placeholder={hasCostPerm ? '' : 'canCost OFF'}
                               onChange={(e) =>
                                 setObEdits((prev) => ({ ...prev, [r.grnId]: e.target.value }))
                               }
                             />
                           </td>
-                          <td>{formatInr(uc * r.qty)}</td>
+                          <td>{hasCostPerm ? formatInr(uc * r.qty) : '—'}</td>
                         </tr>
                       );
                     })

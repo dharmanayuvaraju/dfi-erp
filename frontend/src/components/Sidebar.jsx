@@ -37,7 +37,7 @@ export default function Sidebar({ activePage, onSelect, profile, role, open, onC
         <nav className="sidebar-nav" aria-label="ERP Modules">
           {NAV_GROUPS.map((group, groupIdx) => {
             const visibleItems = group.items.filter((item) =>
-              canProfileAccessModule(profile || { role }, item)
+              canProfileAccessModule(profile, item)
             );
             if (visibleItems.length === 0) return null;
             const meta = STAGE_META[group.label] || { tag: `S${groupIdx}`, color: '#818cf8' };

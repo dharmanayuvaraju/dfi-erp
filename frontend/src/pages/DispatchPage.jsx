@@ -15,7 +15,7 @@ import { getSerialRulesConfig } from '../../../backend/services/configService';
 import { inspectSerialsForOutwardWarnings } from '../../../backend/services/retestingService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatUpdatedClock } from '../utils/formatters';
@@ -24,7 +24,9 @@ import Icon from '../components/Icon';
 export default function DispatchPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canDispatch = canRoleAccess(role, ['dispatch']);
+  const canDispatch =
+    role !== 'accounts' &&
+    hasModeAccess(profile, ['Sales Dispatch', 'GDN', 'Order Allocation', 'Admin']);
 
   const [tab, setTab] = useState('requests');
   const [requests, setRequests] = useState([]);

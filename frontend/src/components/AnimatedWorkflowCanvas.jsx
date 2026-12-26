@@ -163,7 +163,7 @@ export default function AnimatedWorkflowCanvas({
     const hitTargets = [];
 
     flatNodes.forEach((node, index) => {
-      const isMine = node.roles.includes(role);
+      const isMine = Boolean(node.isMine);
       const geo = createNodeGeometry(node.shape);
       const baseColor = new THREE.Color(node.accent);
       const mat = new THREE.MeshStandardMaterial({
@@ -423,7 +423,7 @@ export default function AnimatedWorkflowCanvas({
     <div className="stages-3d-viewport" ref={mountRef}>
       <div className="stages-3d-overlay" aria-hidden="true">
         {flatNodes.map((node) => {
-          const isMine = node.roles.includes(role);
+          const isMine = Boolean(node.isMine);
           const isHovered = hoveredKey === node.key;
           return (
             <button

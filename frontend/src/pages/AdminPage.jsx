@@ -438,7 +438,8 @@ export default function AdminPage() {
           <button
             type="button"
             className="btn btn-outline"
-            disabled={resetting || loading}
+            disabled={profile?.role !== 'admin' || resetting || loading}
+            title={profile?.role !== 'admin' ? 'Admin role required to reset demo data' : undefined}
             onClick={() => setShowResetModal(true)}
           >
             <Icon name="refresh" size={15} />
@@ -1037,69 +1038,90 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB: Users & Roles */}
+      {/* TAB: Users & Modes */}
       {tab === 'users' && (
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>Registered Users &amp; Roles</h2>
-              <p className="muted small">
-                Every role/status change is recorded in <code>auditLogs</code>
-              </p>
+        <div className="dashboard-stack">
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Registered Users, Roles &amp; Active Status</h2>
+                <p className="muted small">
+                  Every change writes <code>users/{'{uid}'}</code> and appends an <code>auditLogs</code> entry.{' '}
+                  <code>role</code> is separate from <code>allowedModes</code> (only seeds when never saved).
+                </p>
+              </div>
+              {profile?.role !== 'admin' && (
+                <span className="badge badge-rose">Admin Role Required to Save</span>
+              )}
             </div>
-          </div>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Last Login</th>
-                  <th className="num">Toggle Active</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.uid}>
-                    <td className="font-semibold">{u.displayName}</td>
-                    <td>{u.email}</td>
-                    <td>
-                      <select
-                        className="search-input"
-                        style={{ minWidth: 130 }}
-                        value={u.role}
-                        onChange={(e) => handleRoleChange(u, e.target.value)}
-                      >
-                        {ROLE_LIST.map((r) => (
-                          <option key={r.id} value={r.id}>{r.label}</option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <span className={`badge ${u.active !== false ? 'badge-emerald' : 'badge-slate'}`}>
-                        {u.active !== false ? 'Active' : 'Inactive'}
-                      </span>
-                    </td>
-                    <td className="muted small">{formatShortTime(u.lastLoginAt)}</td>
-                    <td className="num">
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-xs"
-                        disabled={u.uid === profile?.uid}
-                        onClick={() => handleToggleUserActive(u)}
-                      >
-                        {u.active !== false ? 'Disable' : 'Enable'}
-                      </button>
-                    </td>
+            {profile?.role !== 'admin' && (
+              <div className="alert-banner alert-warning" style={{ marginBottom: 12 }}>
+                <Icon name="lock" size={16} />
+                <span>
+                  Viewing users in read-only mode because your role is <strong>{profile?.role}</strong>. Saving users or config requires role <strong>admin</strong>.
+                </span>
+              </div>
+            )}
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Modes</th>
+                    <th>Status</th>
+                    <th>Last Login</th>
+                    <th className="num">Toggle Active</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.uid}>
+                      <td className="font-semibold">{u.displayName}</td>
+                      <td>{u.email}</td>
+                      <td>
+                        <select
+                          className="search-input"
+                          style={{ minWidth: 130 }}
+                          value={u.role}
+                          disabled={profile?.role !== 'admin'}
+                          onChange={(e) => handleRoleChange(u, e.target.value)}
+                        >
+                          {ROLE_LIST.map((r) => (
+                            <option key={r.id} value={r.id}>{r.label}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <span className="badge badge-indigo">
+                          {Array.isArray(u.allowedModes) ? `${u.allowedModes.length} saved` : 'template (unset)'}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`badge ${u.active !== false ? 'badge-emerald' : 'badge-slate'}`}>
+                          {u.active !== false ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td className="muted small">{formatShortTime(u.lastLoginAt)}</td>
+                      <td className="num">
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-xs"
+                          disabled={profile?.role !== 'admin' || u.uid === profile?.uid}
+                          onClick={() => handleToggleUserActive(u)}
+                        >
+                          {u.active !== false ? 'Disable' : 'Enable'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
           <UserPermissionsMatrix users={users} onReload={loadOverview} />
-        </section>
+        </div>
       )}
 
       {tab === 'rawlog' && <RawLogEditorPanel />}
@@ -1153,14 +1175,8 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-          <UserPermissionsMatrix users={users} onReload={loadOverview} />
         </section>
       )}
-
-      {tab === 'rawlog' && <RawLogEditorPanel />}
-      {tab === 'pca' && <PcaReconciliationPanel />}
-      {tab === 'accountability' && <AccountabilityAndIntegrityPanel />}
-      {tab === 'importexport' && <BulkExportNotifyPanel />}
 
       {/* TAB: Read-Only Firestore Browser */}
       {tab === 'browser' && (
@@ -1266,14 +1282,8 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
-          <UserPermissionsMatrix users={users} onReload={loadOverview} />
         </section>
       )}
-
-      {tab === 'rawlog' && <RawLogEditorPanel />}
-      {tab === 'pca' && <PcaReconciliationPanel />}
-      {tab === 'accountability' && <AccountabilityAndIntegrityPanel />}
-      {tab === 'importexport' && <BulkExportNotifyPanel />}
 
       <ConfirmDialog
         open={showResetModal}

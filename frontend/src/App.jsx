@@ -46,6 +46,8 @@ const SLUG_TO_ID = {
   procurement: 'procurement',
   'inward-pipeline': 'inward-pipeline',
   'cost-update': 'cost-update',
+  costing: 'cost-update',
+  'po-grn-update': 'cost-update',
   bom: 'bom',
   grn: 'grn',
   iqc: 'iqc',

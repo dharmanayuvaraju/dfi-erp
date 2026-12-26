@@ -15,7 +15,7 @@ import {
 import { outwardFromRejected } from '../../../backend/services/returnsService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatUpdatedClock } from '../utils/formatters';
@@ -31,9 +31,10 @@ function statusBadge(status) {
 export default function RejectionsPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canLogRejection = canRoleAccess(role, ['quality', 'stores']);
-  const canRequestReturn = canRoleAccess(role, ['production', 'stores']);
-  const canApproveReturn = canRoleAccess(role, ['stores']);
+  const canLogRejection = role !== 'accounts' && hasModeAccess(profile, ['Rejections', 'IQC', 'Admin']);
+  const canRequestReturn =
+    role !== 'accounts' && hasModeAccess(profile, ['Order Returns', 'Rejections', 'Admin']);
+  const canApproveReturn = role !== 'accounts' && hasModeAccess(profile, ['Approvals', 'Admin']);
 
   const [tab, setTab] = useState('rejections');
   const [records, setRecords] = useState([]);

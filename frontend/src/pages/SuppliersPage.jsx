@@ -11,7 +11,7 @@ import {
 } from '../../../backend/services/testDataService';
 import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -32,7 +32,7 @@ const EMPTY_FORM = {
 export default function SuppliersPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canEdit = canRoleAccess(role, ['purchase']);
+  const canEdit = role !== 'accounts' && hasModeAccess(profile, ['Procurement', 'Admin']);
 
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);

@@ -6,8 +6,7 @@ import { listPurchaseOrders, normalizePoRecord } from '../../../backend/services
 import { createGrn, listGrns, normalizeGrnRecord } from '../../../backend/services/grnService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
-import { canUserCost } from '../../../backend/services/accessControlService';
+import { canUserCost, hasModeAccess } from '../../../backend/services/accessControlService';
 import { getCostingConfig } from '../../../backend/services/configService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -17,7 +16,7 @@ import Icon from '../components/Icon';
 export default function GrnPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canCreate = canRoleAccess(role, ['stores']);
+  const canCreate = role !== 'accounts' && hasModeAccess(profile, ['GRN', 'Admin']);
   const showCost = canUserCost(profile);
   const [gstMode, setGstMode] = useState('recoverable');
   const [charges, setCharges] = useState('0');

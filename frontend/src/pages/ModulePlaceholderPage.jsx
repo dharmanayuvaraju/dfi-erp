@@ -1,10 +1,11 @@
-import { ROLES } from '../constants/roles';
 import Icon from '../components/Icon';
 
 export default function ModulePlaceholderPage({ moduleItem, onBack }) {
-  const allowedLabels = (moduleItem.allowedRoles || [])
-    .map((r) => (r === 'all' ? 'All Roles' : ROLES[r]?.label || r))
-    .join(', ');
+  const requiredMode =
+    moduleItem.requiredModeLabel ||
+    (Array.isArray(moduleItem.requiredMode)
+      ? moduleItem.requiredMode.join(' / ')
+      : moduleItem.requiredMode || 'All Modes');
 
   return (
     <section className="panel blueprint-panel">
@@ -24,8 +25,8 @@ export default function ModulePlaceholderPage({ moduleItem, onBack }) {
 
       <div className="blueprint-grid">
         <div className="blueprint-card">
-          <h3>Permitted Roles</h3>
-          <p>{allowedLabels}</p>
+          <h3>Required Mode Key</h3>
+          <p>{requiredMode}</p>
         </div>
         <div className="blueprint-card">
           <h3>Firestore Collections</h3>

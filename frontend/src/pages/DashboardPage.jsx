@@ -66,7 +66,7 @@ export default function DashboardPage({ onNavigate }) {
     setLoading(true);
     setError('');
     try {
-      const result = await fetchDashboardData(role);
+      const result = await fetchDashboardData(profile);
       setData(result);
       setLastUpdated(new Date());
     } catch (err) {
@@ -74,12 +74,12 @@ export default function DashboardPage({ onNavigate }) {
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, [profile]);
 
   useEffect(() => {
     let active = true;
     const refresh = () => {
-      fetchDashboardData(role)
+      fetchDashboardData(profile)
         .then((result) => {
           if (active) {
             setData(result);
@@ -100,7 +100,7 @@ export default function DashboardPage({ onNavigate }) {
       active = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [role]);
+  }, [profile]);
 
   async function handleConfirmSeed() {
     setShowSeedModal(false);
@@ -230,6 +230,7 @@ export default function DashboardPage({ onNavigate }) {
         <KpiCard
           title="Total Raw Material Stock"
           value={loading ? '—' : `${kpis.totalRawStock ?? 0}`}
+          restricted={!loading && kpis.totalRawStock === null}
           subtitle={`${data?.counts?.rawStockBatches ?? 0} tracked stock batches`}
           icon="database"
           accent="indigo"
@@ -237,6 +238,7 @@ export default function DashboardPage({ onNavigate }) {
         <KpiCard
           title="Total Finished Goods"
           value={loading ? '—' : `${kpis.totalFgStock ?? 0}`}
+          restricted={!loading && kpis.totalFgStock === null}
           subtitle="Available DFI Battery Packs"
           icon="checkCircle"
           accent="emerald"
@@ -373,7 +375,7 @@ export default function DashboardPage({ onNavigate }) {
             </p>
           </div>
         </div>
-        <ErpStages3DScene role={role} onNavigate={onNavigate} />
+        <ErpStages3DScene profile={profile} role={role} onNavigate={onNavigate} />
       </section>
 
       {/* Tables Grid: Low-Stock Alerts & Recent Activities */}

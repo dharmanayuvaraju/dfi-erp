@@ -2,7 +2,7 @@
 // Modes, Role Templates, Per-User Permissions & Report Access (Round 6)
 // =============================================================================
 
-import { formatInr, formatInrUnit } from '../../frontend/src/utils/formatters';
+import { formatInr, formatInrUnit } from '../../frontend/src/utils/formatters.js';
 
 export const ALL_MODES = [
   'GRN',
@@ -35,6 +35,82 @@ export const ALL_MODES = [
   'Master Stock',
 ];
 
+export const MODE_PAGE_HINTS = {
+  GRN: 'GRN (Goods Receipt)',
+  SKU: 'Item Master / SKU (View)',
+  'SKU Edit': 'Item Master / SKU (Create & Edit)',
+  'PO-GRN Update': 'Cost Update & PO Costing',
+  'Order Allocation': 'Sales Dispatch Allocation',
+  IQC: 'IQC (Quality Control)',
+  'Raw Material': 'Raw Material Inventory (Inward & Adjust)',
+  'Finished Goods': 'Finished Goods (FG)',
+  Stock: 'Raw Material Inventory (Stock View)',
+  GDN: 'Sales Dispatch & GDN (Issue GDN)',
+  'GDN Returns': 'GDN Returns & Recalls',
+  'FG Retesting': 'FG Retesting & Serials',
+  Rejections: 'Rejections Register',
+  Reports: 'Reports & CSV Export',
+  Admin: 'Admin & Diagnostics (View Settings)',
+  'Material Request': 'Material Request (MR)',
+  'MR Work Order': 'Production / Work Orders & BOM Edit',
+  'Order Returns': 'Return (MR)',
+  Approvals: 'Approvals Inbox',
+  'BOM Viewer': 'Bill of Materials (BOM View)',
+  Returnables: 'Returnables & Loans',
+  'MR Fulfilment': 'MR Fulfilment / Issue',
+  'MR Analytics': 'MR Analytics (Costing)',
+  Projection: 'Material Projection (MRP)',
+  'Sales Dispatch': 'Sales Dispatch & GDN',
+  Procurement: 'Suppliers & Purchase Orders (PO)',
+  'Inward Pipeline': 'Inward Pipeline',
+  'Master Stock': 'Master Stock (Raw + FG Valuation)',
+};
+
+export const ALL_ATTENTION_CARDS = [
+  {
+    key: 'totalRawStock',
+    label: 'Total Raw Material Stock',
+    requiredMode: ['Raw Material', 'Stock', 'Master Stock'],
+  },
+  {
+    key: 'totalFgStock',
+    label: 'Total Finished Goods',
+    requiredMode: ['Finished Goods', 'Master Stock', 'GDN'],
+  },
+  {
+    key: 'pendingPOs',
+    label: 'Pending Purchase Orders',
+    requiredMode: ['Procurement', 'PO-GRN Update', 'Inward Pipeline'],
+  },
+  {
+    key: 'pendingGRNs',
+    label: 'Pending GRNs',
+    requiredMode: ['GRN', 'IQC', 'Inward Pipeline'],
+  },
+  {
+    key: 'pendingIQCs',
+    label: 'Pending IQC Inspections',
+    requiredMode: ['IQC', 'Raw Material', 'Inward Pipeline'],
+  },
+  {
+    key: 'activeWOs',
+    label: 'Active Production Orders',
+    requiredMode: ['MR Work Order', 'Material Request', 'Finished Goods', 'Projection'],
+  },
+  {
+    key: 'pendingMRs',
+    label: 'Pending Material Requests',
+    requiredMode: ['Material Request', 'MR Fulfilment', 'MR Work Order'],
+  },
+  {
+    key: 'pendingDispatches',
+    label: 'Pending Dispatches',
+    requiredMode: ['Sales Dispatch', 'GDN', 'Order Allocation'],
+  },
+];
+
+export const ATTENTION_CARD_KEYS = ALL_ATTENTION_CARDS.map((c) => c.key);
+
 // Production role templates (Round 6.3) + compatibility mappings for the 7 demo roles.
 export const ROLE_TEMPLATES = {
   admin: [...ALL_MODES],
@@ -63,12 +139,12 @@ export const ROLE_TEMPLATES = {
   requester: ['Material Request'],
   user: ['Material Request', 'Stock', 'BOM Viewer', 'Reports'],
 
-  // Existing demo training role presets mapped cleanly into 28-mode templates
-  purchase: ['SKU', 'Procurement', 'PO-GRN Update', 'GRN', 'Inward Pipeline', 'BOM Viewer', 'Reports'],
+  // Existing demo training role presets mapped to the exact page sets visible for those logins
+  purchase: ['SKU', 'SKU Edit', 'Procurement', 'GRN', 'Inward Pipeline', 'BOM Viewer', 'Reports'],
   stores: [
     'SKU',
+    'SKU Edit',
     'GRN',
-    'PO-GRN Update',
     'Raw Material',
     'Stock',
     'Master Stock',
@@ -134,7 +210,6 @@ export const ROLE_TEMPLATES = {
     'MR Work Order',
     'Sales Dispatch',
     'GDN',
-    'MR Analytics',
     'Reports',
   ],
 };
@@ -164,11 +239,9 @@ export function getDefaultCanCostForRole(role) {
 
 export function getEffectiveModes(profile) {
   if (!profile) return [];
-  if (profile.role === 'admin') return [...ALL_MODES];
-  if (Array.isArray(profile.allowedModes) && profile.accessV2) {
-    return profile.allowedModes.filter((m) => ALL_MODES.includes(m));
-  }
-  if (Array.isArray(profile.allowedModes) && profile.allowedModes.length > 0) {
+  // Single source of truth: once allowedModes[] has been saved on users/{uid},
+  // use it verbatim (even if empty []). Role only seeds when allowedModes was never saved.
+  if (Array.isArray(profile.allowedModes)) {
     return profile.allowedModes.filter((m) => ALL_MODES.includes(m));
   }
   return getTemplateModesForRole(profile.role);
@@ -176,13 +249,32 @@ export function getEffectiveModes(profile) {
 
 export function hasModeAccess(profile, requiredMode) {
   if (!profile) return false;
-  if (profile.role === 'admin') return true;
   if (!requiredMode || requiredMode === 'ALL') return true;
   const modes = getEffectiveModes(profile);
   if (Array.isArray(requiredMode)) {
     return requiredMode.some((m) => modes.includes(m));
   }
   return modes.includes(requiredMode);
+}
+
+export function computeDefaultAttentionCards(modes = []) {
+  const modeSet = new Set(modes || []);
+  return ALL_ATTENTION_CARDS.filter((card) =>
+    card.requiredMode.some((m) => modeSet.has(m))
+  ).map((card) => card.key);
+}
+
+export function canViewAttentionCard(profile, cardKey) {
+  if (!profile) return false;
+  const def = ALL_ATTENTION_CARDS.find((c) => c.key === cardKey);
+  if (!def) return false;
+  if (Array.isArray(profile.attentionCards)) {
+    const hasCardKeys = profile.attentionCards.some((x) => ATTENTION_CARD_KEYS.includes(x));
+    if (profile.attentionCards.length === 0 || hasCardKeys) {
+      return profile.attentionCards.includes(cardKey);
+    }
+  }
+  return hasModeAccess(profile, def.requiredMode);
 }
 
 export function canUserCost(profile) {
@@ -203,7 +295,6 @@ export function canUserExportStockCsv(profile) {
  */
 export function getPermittedReports(profile) {
   if (!profile) return [];
-  if (profile.role === 'admin') return ALL_REPORT_KEYS.map((r) => r.key);
   if (Array.isArray(profile.allowedReports)) {
     return profile.allowedReports;
   }
@@ -239,7 +330,9 @@ export function buildUserPermissionFields({
     allowedReports: Array.isArray(allowedReports) ? allowedReports : null,
     canCost: typeof canCost === 'boolean' ? canCost : getDefaultCanCostForRole(role),
     stockCsv: stockCsv !== false,
-    attentionCards: Array.isArray(attentionCards) ? attentionCards : modes.slice(0, 8),
+    attentionCards: Array.isArray(attentionCards)
+      ? attentionCards
+      : computeDefaultAttentionCards(modes),
     accessV2: true,
     active: true,
   };

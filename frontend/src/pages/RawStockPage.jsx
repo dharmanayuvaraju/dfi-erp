@@ -9,8 +9,7 @@ import { computeRawLotValue } from '../../../backend/services/costingService';
 import { rejectFromStock } from '../../../backend/services/returnsService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
-import { canUserCost } from '../../../backend/services/accessControlService';
+import { canUserCost, hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatInr, formatShortTime, formatUpdatedClock } from '../utils/formatters';
@@ -19,9 +18,9 @@ import Icon from '../components/Icon';
 export default function RawStockPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canInward = canRoleAccess(role, ['stores']);
-  const canViewIqc = canRoleAccess(role, ['quality', 'stores', 'purchase', 'accounts']);
-  const canViewLog = canRoleAccess(role, ['stores', 'quality', 'production', 'accounts', 'purchase']);
+  const canInward = role !== 'accounts' && hasModeAccess(profile, ['Raw Material', 'Admin']);
+  const canViewIqc = true;
+  const canViewLog = true;
   const showCost = canUserCost(profile);
   const [grnMap, setGrnMap] = useState(new Map());
 

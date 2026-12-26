@@ -1,17 +1,16 @@
 import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { canRoleAccess } from '../../frontend/src/constants/roles';
+import { canViewAttentionCard, hasModeAccess } from './accessControlService';
 import { normalizePoRecord } from './poService';
 import { normalizeIqcRecord } from './iqcService';
 
 /**
- * Safely reads a collection only when the current role is allowed by
- * firestore.rules, preventing avoidable permission-denied noise while
- * keeping strict RBAC enforcement intact.
+ * Reads dashboard collections when permitted by the user's `allowedModes`
+ * (or Firestore rules — any signed-in user may read in Round 6).
  */
-async function safeGetDocs(collectionName, userRole, allowedRoles, constraints = []) {
-  if (!canRoleAccess(userRole, allowedRoles)) {
+async function safeGetDocs(collectionName, profile, requiredModes, constraints = []) {
+  if (requiredModes && !hasModeAccess(profile, requiredModes)) {
     return { docs: [], restricted: true };
   }
   try {
@@ -32,9 +31,15 @@ async function safeGetDocs(collectionName, userRole, allowedRoles, constraints =
 }
 
 /**
- * Load all Phase 1 Dashboard metrics, low-stock alerts, and recent activity.
+ * Load all Dashboard metrics, low-stock alerts, and recent activity.
+ * Accepts a user profile object (or falls back gracefully if role string passed).
  */
-export async function fetchDashboardData(userRole) {
+export async function fetchDashboardData(profileOrRole) {
+  const profile =
+    typeof profileOrRole === 'string'
+      ? { role: profileOrRole }
+      : profileOrRole || { role: 'user' };
+
   const [
     itemsRes,
     rawStockRes,
@@ -48,17 +53,17 @@ export async function fetchDashboardData(userRole) {
     dispatchRes,
     auditRes,
   ] = await Promise.all([
-    safeGetDocs(COLLECTIONS.ITEMS, userRole, ['all']),
-    safeGetDocs(COLLECTIONS.RAW_STOCK, userRole, ['all']),
-    safeGetDocs(COLLECTIONS.FG_STOCK, userRole, ['all']),
-    safeGetDocs(COLLECTIONS.BOMS, userRole, ['all']),
-    safeGetDocs(COLLECTIONS.PURCHASE_ORDERS, userRole, ['purchase', 'stores', 'quality', 'accounts']),
-    safeGetDocs(COLLECTIONS.GRN, userRole, ['purchase', 'stores', 'quality', 'accounts']),
-    safeGetDocs(COLLECTIONS.IQC, userRole, ['quality', 'stores', 'purchase', 'accounts']),
-    safeGetDocs(COLLECTIONS.PRODUCTION_ORDERS, userRole, ['production', 'stores', 'quality', 'dispatch', 'accounts']),
-    safeGetDocs(COLLECTIONS.MR, userRole, ['production', 'stores', 'accounts']),
-    safeGetDocs(COLLECTIONS.SALES_DISPATCH, userRole, ['dispatch', 'stores', 'production', 'accounts']),
-    safeGetDocs(COLLECTIONS.AUDIT_LOGS, userRole, ['all'], [
+    safeGetDocs(COLLECTIONS.ITEMS, profile, null),
+    safeGetDocs(COLLECTIONS.RAW_STOCK, profile, null),
+    safeGetDocs(COLLECTIONS.FG_STOCK, profile, null),
+    safeGetDocs(COLLECTIONS.BOMS, profile, null),
+    safeGetDocs(COLLECTIONS.PURCHASE_ORDERS, profile, ['Procurement', 'PO-GRN Update', 'GRN', 'Inward Pipeline', 'Admin']),
+    safeGetDocs(COLLECTIONS.GRN, profile, ['GRN', 'IQC', 'Raw Material', 'Inward Pipeline', 'PO-GRN Update', 'Admin']),
+    safeGetDocs(COLLECTIONS.IQC, profile, ['IQC', 'Raw Material', 'Inward Pipeline', 'GRN', 'Admin']),
+    safeGetDocs(COLLECTIONS.PRODUCTION_ORDERS, profile, ['MR Work Order', 'Material Request', 'Finished Goods', 'Projection', 'Admin']),
+    safeGetDocs(COLLECTIONS.MR, profile, ['Material Request', 'MR Fulfilment', 'MR Work Order', 'MR Analytics', 'Admin']),
+    safeGetDocs(COLLECTIONS.SALES_DISPATCH, profile, ['Sales Dispatch', 'GDN', 'Order Allocation', 'GDN Returns', 'Admin']),
+    safeGetDocs(COLLECTIONS.AUDIT_LOGS, profile, null, [
       orderBy('timestamp', 'desc'),
       limit(150),
     ]),
@@ -114,11 +119,12 @@ export async function fetchDashboardData(userRole) {
       return weight[a.status] - weight[b.status] || a.available - b.available;
     });
 
-  const pendingPOs = poRes.restricted
-    ? null
-    : activePos.filter((d) =>
-        ['Open', 'Partly received', 'Received - replacement awaited', 'Pending', 'Partially Received'].includes(d.status)
-      ).length;
+  const pendingPOs =
+    poRes.restricted || !canViewAttentionCard(profile, 'pendingPOs')
+      ? null
+      : activePos.filter((d) =>
+          ['Open', 'Partly received', 'Received - replacement awaited', 'Pending', 'Partially Received'].includes(d.status)
+        ).length;
 
   const posWaitingGrn = poRes.restricted
     ? 0
@@ -129,9 +135,10 @@ export async function fetchDashboardData(userRole) {
           d.totalReceivedQty === 0
       ).length;
 
-  const pendingGRNs = grnRes.restricted
-    ? null
-    : activeGrns.filter((d) => d.iqcStatus === 'Pending IQC' || d.status === 'Pending IQC').length;
+  const pendingGRNs =
+    grnRes.restricted || !canViewAttentionCard(profile, 'pendingGRNs')
+      ? null
+      : activeGrns.filter((d) => d.iqcStatus === 'Pending IQC' || d.status === 'Pending IQC').length;
 
   const iqcsPendingInward = iqcRes.restricted
     ? 0
@@ -141,19 +148,24 @@ export async function fetchDashboardData(userRole) {
           Number(d.totalAccepted || 0) > 0
       ).length;
 
-  const pendingIQCs = iqcRes.restricted
-    ? null
-    : activeIqcs.filter((d) => d.status === 'Pending' || d.inwardStatus === 'Pending Inward').length;
+  const pendingIQCs =
+    iqcRes.restricted || !canViewAttentionCard(profile, 'pendingIQCs')
+      ? null
+      : activeIqcs.filter((d) => d.status === 'Pending' || d.inwardStatus === 'Pending Inward').length;
 
-  const activeWOs = woRes.restricted
-    ? null
-    : activeWos.filter((d) => ['WIP', 'Hold', 'Planned'].includes(d.status)).length;
+  const activeWOs =
+    woRes.restricted || !canViewAttentionCard(profile, 'activeWOs')
+      ? null
+      : activeWos.filter((d) => ['WIP', 'Hold', 'Planned'].includes(d.status)).length;
 
   const openMrList = mrRes.restricted
     ? []
     : activeMrs.filter((d) => ['Pending', 'Partially Fulfilled'].includes(d.status));
 
-  const pendingMRs = mrRes.restricted ? null : openMrList.length;
+  const pendingMRs =
+    mrRes.restricted || !canViewAttentionCard(profile, 'pendingMRs')
+      ? null
+      : openMrList.length;
 
   const wosWithOpenMrCount = (() => {
     if (woRes.restricted || mrRes.restricted) return 0;
@@ -170,9 +182,10 @@ export async function fetchDashboardData(userRole) {
     return matched.size;
   })();
 
-  const pendingDispatches = dispatchRes.restricted
-    ? null
-    : activeDispatches.filter((d) => d.status !== 'Dispatched' && d.status !== 'Cancelled').length;
+  const pendingDispatches =
+    dispatchRes.restricted || !canViewAttentionCard(profile, 'pendingDispatches')
+      ? null
+      : activeDispatches.filter((d) => d.status !== 'Dispatched' && d.status !== 'Cancelled').length;
 
   // Next step priority banner (Item 3):
   // 1) POs with nothing received
@@ -276,8 +289,8 @@ export async function fetchDashboardData(userRole) {
   return {
     nextStep,
     kpis: {
-      totalRawStock,
-      totalFgStock,
+      totalRawStock: canViewAttentionCard(profile, 'totalRawStock') ? totalRawStock : null,
+      totalFgStock: canViewAttentionCard(profile, 'totalFgStock') ? totalFgStock : null,
       pendingPOs,
       pendingGRNs,
       pendingIQCs,

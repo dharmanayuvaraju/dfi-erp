@@ -62,13 +62,23 @@ export async function updateUserRoleAndStatus(targetUser, updates, currentUser) 
   });
 
   await logAuditEvent({
-    action: 'USER_ROLE_UPDATED',
+    action: 'USER_PERMISSIONS_UPDATED',
     module: 'admin',
     performedBy: currentUser,
     docRef: `users/${targetUser.uid}`,
-    previousStatus: `${targetUser.role}/${targetUser.active ? 'active' : 'inactive'}`,
+    previousStatus: `${targetUser.role}/${targetUser.active !== false ? 'active' : 'inactive'}`,
     newStatus: `${nextRole}/${nextActive ? 'active' : 'inactive'}`,
-    details: `Updated ${targetUser.email} role="${nextRole}", active=${nextActive}, canCost=${built.canCost}, modes=${built.allowedModes.length}.`,
+    details: JSON.stringify({
+      email: targetUser.email,
+      role: nextRole,
+      active: nextActive,
+      canCost: built.canCost,
+      stockCsv: built.stockCsv,
+      allowedModesCount: built.allowedModes.length,
+      allowedModes: built.allowedModes,
+      allowedReports: built.allowedReports,
+      attentionCards: built.attentionCards,
+    }),
   });
 }
 

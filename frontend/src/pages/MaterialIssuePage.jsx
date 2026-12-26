@@ -11,7 +11,7 @@ import { listRawLog, listRawStock } from '../../../backend/services/inventorySer
 import { listWorkOrders } from '../../../backend/services/productionService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatShortTime, formatUpdatedClock } from '../utils/formatters';
@@ -20,7 +20,7 @@ import Icon from '../components/Icon';
 export default function MaterialIssuePage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canIssue = canRoleAccess(role, ['stores']);
+  const canIssue = role !== 'accounts' && hasModeAccess(profile, ['MR Fulfilment', 'Admin']);
 
   const [openMrs, setOpenMrs] = useState([]);
   const [mrItems, setMrItems] = useState([]);

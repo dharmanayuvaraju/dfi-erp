@@ -16,7 +16,7 @@ import { recountWorkOrderFromFgStock } from '../../../backend/services/retesting
 import { getSerialRulesConfig } from '../../../backend/services/configService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatShortTime, formatUpdatedClock } from '../utils/formatters';
@@ -34,7 +34,7 @@ function statusBadge(status) {
 export default function ProductionPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canManage = canRoleAccess(role, ['production']);
+  const canManage = role !== 'accounts' && hasModeAccess(profile, ['MR Work Order', 'Admin']);
 
   const [workOrders, setWorkOrders] = useState([]);
   const [boms, setBoms] = useState([]);
@@ -66,9 +66,7 @@ export default function ProductionPage() {
         listWorkOrders(),
         listBoms(),
         listRawStock(),
-        canRoleAccess(role, ['production', 'stores', 'accounts'])
-          ? listMaterialRequests()
-          : Promise.resolve([]),
+        listMaterialRequests(),
       ]);
       setWorkOrders(woRows);
       const activeBoms = bomRows.filter((b) => b.active !== false);
@@ -82,7 +80,7 @@ export default function ProductionPage() {
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, []);
 
   useEffect(() => {
     getSerialRulesConfig()
@@ -134,22 +132,20 @@ export default function ProductionPage() {
       )
     );
 
-    if (canRoleAccess(role, ['production', 'stores', 'accounts'])) {
-      unsubs.push(
-        subscribeQuery(
-          COLLECTIONS.MR,
-          [orderBy('createdAt', 'desc')],
-          (rows) => {
-            setMrs(sortDocsByNumberDesc(rows, 'mrNumber'));
-            setLastUpdated(formatUpdatedClock());
-          },
-          onErr
-        )
-      );
-    }
+    unsubs.push(
+      subscribeQuery(
+        COLLECTIONS.MR,
+        [orderBy('createdAt', 'desc')],
+        (rows) => {
+          setMrs(sortDocsByNumberDesc(rows, 'mrNumber'));
+          setLastUpdated(formatUpdatedClock());
+        },
+        onErr
+      )
+    );
 
     return () => unsubs.forEach((u) => u());
-  }, [role]);
+  }, []);
 
   const rawByItem = rawStock.reduce((acc, r) => {
     acc[r.itemCode] = (acc[r.itemCode] || 0) + Number(r.qty || 0);

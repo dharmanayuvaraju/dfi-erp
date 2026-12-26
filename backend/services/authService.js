@@ -56,7 +56,7 @@ async function ensureUserProfile(firebaseUser, fallbackMeta = {}) {
     (acc) => acc.email.toLowerCase() === (firebaseUser.email || '').toLowerCase()
   );
 
-  // Security guard: self-registration cannot assign `admin` role.
+  // Security guard: self-registration cannot assign `admin` role or self-enable `canCost`.
   let role = fallbackMeta.role || demoMatch?.role || 'production';
   if (role === 'admin' && !demoMatch) {
     role = 'production';
@@ -69,6 +69,7 @@ async function ensureUserProfile(firebaseUser, fallbackMeta = {}) {
     displayName:
       fallbackMeta.displayName || demoMatch?.displayName || firebaseUser.displayName || roleInfo.label,
     department: fallbackMeta.department || demoMatch?.department || roleInfo.department,
+    canCost: role === 'admin' && demoMatch ? true : false,
   });
   const profile = {
     ...permissionFields,

@@ -3,7 +3,7 @@ import { listItems } from '../../../backend/services/itemService';
 import { listRawStock } from '../../../backend/services/inventoryService';
 import { calculateBomRequirements, listBoms, saveBom } from '../../../backend/services/bomService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import Icon from '../components/Icon';
@@ -11,7 +11,7 @@ import Icon from '../components/Icon';
 export default function BomPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canEdit = canRoleAccess(role, ['production']);
+  const canEdit = role !== 'accounts' && hasModeAccess(profile, ['MR Work Order', 'SKU Edit', 'Admin']);
 
   const [boms, setBoms] = useState([]);
   const [items, setItems] = useState([]);

@@ -13,8 +13,7 @@ import {
 } from '../../../backend/services/testDataService';
 import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
-import { canUserCost } from '../../../backend/services/accessControlService';
+import { canUserCost, hasModeAccess } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatInr } from '../utils/formatters';
@@ -34,7 +33,7 @@ const EMPTY_FORM = {
 export default function ItemsPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
-  const canEdit = canRoleAccess(role, ['purchase', 'stores']);
+  const canEdit = role !== 'accounts' && hasModeAccess(profile, ['SKU Edit', 'Admin']);
   const showCost = canUserCost(profile);
 
   const [items, setItems] = useState([]);

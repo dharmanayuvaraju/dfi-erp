@@ -15,7 +15,6 @@ import {
   canUserExportStockCsv,
 } from '../../../backend/services/accessControlService';
 import { formatFirebaseError } from '../../../backend/services/authService';
-import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import { formatInr } from '../utils/formatters';
@@ -208,13 +207,8 @@ export default function ReportsPage() {
   const allowStockCsv = canUserExportStockCsv(profile);
 
   const availableReports = useMemo(
-    () =>
-      REPORT_DEFS.filter(
-        (def) =>
-          (canRoleAccess(role, def.roles) || canAccessReport(profile, def.id)) &&
-          canAccessReport(profile, def.id)
-      ),
-    [profile, role]
+    () => REPORT_DEFS.filter((def) => canAccessReport(profile, def.id)),
+    [profile]
   );
   const [selectedId, setSelectedId] = useState(availableReports[0]?.id || 'raw-stock');
   const [rows, setRows] = useState([]);

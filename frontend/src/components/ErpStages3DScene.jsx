@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { hasModeAccess } from '../../../backend/services/accessControlService';
 import AnimatedWorkflowCanvas from './AnimatedWorkflowCanvas';
 
 const ERP_STAGE_DIVISIONS = [
@@ -17,7 +18,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'PO',
         sub: 'Purchase',
         note: 'Creates PO-xxxx',
-        roles: ['purchase', 'admin'],
+        requiredMode: 'Procurement',
         x: -11.4,
         y: 0.42,
         z: 0.15,
@@ -40,7 +41,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'GRN',
         sub: 'Stores',
         note: 'GRN ≠ Stock',
-        roles: ['stores', 'admin'],
+        requiredMode: 'GRN',
         x: -7.75,
         y: 0.25,
         z: -0.2,
@@ -51,7 +52,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'IQC',
         sub: 'Quality',
         note: 'IQC ≠ Stock',
-        roles: ['quality', 'admin'],
+        requiredMode: 'IQC',
         x: -4.8,
         y: 0.82,
         z: 0.3,
@@ -62,7 +63,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'Raw Inward',
         sub: 'Stores',
         note: '+ Raw Stock',
-        roles: ['stores', 'admin'],
+        requiredMode: ['Raw Material', 'Stock'],
         x: -1.85,
         y: 0.25,
         z: -0.15,
@@ -85,7 +86,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'WO / MR',
         sub: 'Production',
         note: 'BOM demand',
-        roles: ['production', 'admin'],
+        requiredMode: ['MR Work Order', 'Material Request'],
         x: 1.85,
         y: 0.25,
         z: 0.2,
@@ -96,7 +97,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'Issue',
         sub: 'Stores',
         note: '- Raw Stock',
-        roles: ['stores', 'admin'],
+        requiredMode: 'MR Fulfilment',
         x: 4.8,
         y: 0.82,
         z: -0.2,
@@ -107,7 +108,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'FG Inward',
         sub: 'Production',
         note: '+ FG Stock',
-        roles: ['production', 'admin'],
+        requiredMode: 'Finished Goods',
         x: 7.75,
         y: 0.25,
         z: 0.15,
@@ -130,7 +131,7 @@ const ERP_STAGE_DIVISIONS = [
         label: 'GDN',
         sub: 'Dispatch',
         note: '- FG Stock',
-        roles: ['dispatch', 'admin'],
+        requiredMode: ['Sales Dispatch', 'GDN', 'Order Allocation'],
         x: 11.4,
         y: 0.42,
         z: 0.0,
@@ -140,7 +141,7 @@ const ERP_STAGE_DIVISIONS = [
   },
 ];
 
-export default function ErpStages3DScene({ role, onNavigate }) {
+export default function ErpStages3DScene({ profile, role, onNavigate }) {
   const [focusedStage, setFocusedStage] = useState('all');
   const [hoveredKey, setHoveredKey] = useState(null);
 
@@ -151,9 +152,10 @@ export default function ErpStages3DScene({ role, onNavigate }) {
           ...node,
           stageId: stage.id,
           accent: stage.accent,
+          isMine: hasModeAccess(profile || { role }, node.requiredMode),
         }))
       ),
-    []
+    [profile, role]
   );
 
   return (
@@ -207,7 +209,7 @@ export default function ErpStages3DScene({ role, onNavigate }) {
               </div>
               <div className="stage-lane-nodes">
                 {stage.nodes.map((node) => {
-                  const mine = node.roles.includes(role);
+                  const mine = hasModeAccess(profile || { role }, node.requiredMode);
                   const activeHover = hoveredKey === node.key;
                   return (
                     <button
