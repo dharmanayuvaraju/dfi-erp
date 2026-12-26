@@ -8,18 +8,8 @@ import { formatUpdatedClock } from '../utils/formatters';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import ConfirmDialog from '../components/ConfirmDialog';
+import ErpStages3DScene from '../components/ErpStages3DScene';
 import Icon from '../components/Icon';
-
-const FLOW_STAGES = [
-  { key: 'procurement', label: 'PO', sub: 'Purchase', roles: ['purchase', 'admin'], note: 'Creates order' },
-  { key: 'grn', label: 'GRN', sub: 'Stores', roles: ['stores', 'admin'], note: 'GRN ≠ Stock' },
-  { key: 'iqc', label: 'IQC', sub: 'Quality', roles: ['quality', 'admin'], note: 'IQC ≠ Stock' },
-  { key: 'raw-stock', label: 'Raw Inward', sub: 'Stores', roles: ['stores', 'admin'], note: '+ Raw Stock' },
-  { key: 'production', label: 'WO / MR', sub: 'Production', roles: ['production', 'admin'], note: 'BOM demand' },
-  { key: 'material-issue', label: 'Issue', sub: 'Stores', roles: ['stores', 'admin'], note: '- Raw Stock' },
-  { key: 'finished-goods', label: 'FG Inward', sub: 'Production', roles: ['production', 'admin'], note: '+ FG Stock' },
-  { key: 'dispatch', label: 'GDN', sub: 'Dispatch', roles: ['dispatch', 'admin'], note: '- FG Stock' },
-];
 
 function formatTimestamp(ts) {
   if (!ts) return 'Just now';
@@ -336,39 +326,18 @@ export default function DashboardPage({ onNavigate }) {
         />
       </section>
 
-      {/* Interactive Workflow Map */}
-      <section className="panel">
+      {/* Interactive Floating Stages & Stock Movement Rules */}
+      <section className="panel panel-3d-stages">
         <div className="panel-header">
           <div>
             <h2>Company Workflow & Stock Movement Rules</h2>
             <p className="muted small">
-              Highlighted steps belong to your current role (<strong>{ROLES[role]?.label}</strong>).
-              Click any step to preview its module blueprint and Firestore collections.
+              Highlighted modules belong to your current role (
+              <strong>{ROLES[role]?.label}</strong>). Select any stage to open its module.
             </p>
           </div>
-          <span className="badge badge-indigo">Phase 1 Foundation</span>
         </div>
-        <div className="flow-strip">
-          {FLOW_STAGES.map((stage, idx) => {
-            const mine = stage.roles.includes(role);
-            return (
-              <div key={stage.key} className="flow-strip-item">
-                <button
-                  type="button"
-                  className={`flow-node ${mine ? 'flow-node-active' : ''}`}
-                  onClick={() => onNavigate(stage.key)}
-                >
-                  <span className="flow-node-label">{stage.label}</span>
-                  <span className="flow-node-sub">{stage.sub}</span>
-                  <span className="flow-node-note">{stage.note}</span>
-                </button>
-                {idx < FLOW_STAGES.length - 1 && (
-                  <Icon name="arrowRight" size={16} className="flow-connector" />
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <ErpStages3DScene role={role} onNavigate={onNavigate} />
       </section>
 
       {/* Tables Grid: Low-Stock Alerts & Recent Activities */}

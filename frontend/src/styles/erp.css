@@ -1471,3 +1471,336 @@ code {
   .demo-role-grid { grid-template-columns: 1fr; }
   .blueprint-grid { grid-template-columns: 1fr; }
 }
+
+/* ============================================================================
+   Experimental: Three.js 3D Stage Pipeline & Floating Divided Stage UI
+   ============================================================================ */
+.nav-group-stage {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-left: 3px solid var(--nav-stage-color, #6366f1);
+  border-radius: 10px;
+  padding: 9px 7px 7px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background 0.2s ease;
+  animation: dfi-stage-slide-in 0.32s ease-out var(--nav-delay, 0s) both;
+}
+
+.nav-group-stage:hover {
+  transform: scale(1.012);
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.nav-group-stage .nav-item {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s ease, color 0.14s ease;
+}
+
+.nav-group-stage .nav-item:hover {
+  transform: scale(1.022) translateX(2px);
+}
+
+.nav-group-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.2);
+}
+
+.nav-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--nav-stage-color, #6366f1);
+  color: #f8fafc;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+
+.nav-stage-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--nav-stage-color, #6366f1);
+  animation: dfi-stage-pulse 2.4s ease-in-out infinite;
+}
+
+.panel-3d-stages {
+  overflow: hidden;
+  border-color: #c7d2fe;
+}
+
+.stages-3d-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stages-3d-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stage-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.stage-pill:hover {
+  transform: scale(1.035);
+  border-color: var(--stage-accent, var(--primary));
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.stage-pill.active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: var(--stage-accent, var(--primary));
+}
+
+.stage-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--stage-accent, var(--primary));
+}
+
+.stages-3d-viewport {
+  position: relative;
+  width: 100%;
+  height: 325px;
+  border-radius: var(--radius-md);
+  background: radial-gradient(circle at 50% 25%, #1e293b 0%, #0f172a 70%, #090d16 100%);
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  box-shadow: inset 0 0 42px rgba(99, 102, 241, 0.14);
+  overflow: hidden;
+}
+
+.stages-3d-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.stages-3d-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.stage-3d-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.stage-3d-pin strong {
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.stage-3d-pin span {
+  font-size: 0.62rem;
+  color: #cbd5e1;
+}
+
+.stage-3d-pin-mine {
+  border-color: #95d628;
+  box-shadow: 0 0 12px rgba(149, 214, 40, 0.32);
+}
+
+.stage-3d-pin-hovered {
+  border-color: #ffffff;
+  background: var(--stage-accent, #4f46e5);
+}
+
+.stage-lanes-grid {
+  display: grid;
+  grid-template-columns: 1fr 2.2fr 2.2fr 1fr;
+  gap: 12px;
+}
+
+.stage-lane-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--stage-accent, var(--primary));
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.stage-lane-card:hover {
+  transform: scale(1.018);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+}
+
+.stage-lane-dimmed {
+  opacity: 0.42;
+}
+
+.stage-lane-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border-strong);
+  font-size: 0.82rem;
+}
+
+.stage-lane-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--stage-accent, var(--primary));
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.stage-lane-nodes {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-lane-nodes .flow-node {
+  flex: 1 1 95px;
+  min-width: 0;
+}
+
+.floating-stage-node {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.floating-stage-node:hover,
+.floating-stage-hover {
+  transform: translateY(-2px) scale(1.038);
+  box-shadow: 0 8px 18px rgba(79, 70, 229, 0.16);
+  border-color: var(--primary);
+}
+
+/* Minimal Cursor Micro-Zoom for Audit Logs, Tables, KPI & Interactive Cards */
+.table-wrap {
+  padding: 2px 4px;
+}
+
+.data-table tbody tr {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, box-shadow 0.16s ease;
+  transform-origin: center;
+}
+
+.data-table tbody tr:not(:has(.table-empty)):hover {
+  transform: scale(1.008);
+  background-color: #f8fafc;
+  box-shadow: inset 3px 0 0 var(--primary), 0 4px 12px rgba(15, 23, 42, 0.05);
+}
+
+.kpi-card,
+.delivery-stat,
+.scenario-card,
+.demo-role-card {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.kpi-card:hover,
+.delivery-stat:hover,
+.scenario-card:hover {
+  transform: scale(1.018);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+  border-color: #cbd5e1;
+}
+
+.demo-role-card:hover:not(:disabled) {
+  transform: scale(1.022);
+}
+
+.btn {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  transform: scale(1.02);
+}
+
+@keyframes dfi-stage-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.75; }
+  50% { transform: scale(1.35); opacity: 1; }
+}
+
+@keyframes dfi-stage-slide-in {
+  0% { opacity: 0; transform: translateX(-6px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@media (max-width: 1120px) {
+  .stage-lanes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .stages-3d-viewport { height: 240px; }
+  .stage-lanes-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-group-stage,
+  .nav-stage-dot,
+  .stage-lane-card,
+  .data-table tbody tr,
+  .kpi-card,
+  .delivery-stat,
+  .scenario-card,
+  .floating-stage-node,
+  .stage-pill,
+  .btn {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
