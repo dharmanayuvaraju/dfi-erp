@@ -10,6 +10,9 @@ import {
   listDispatchRequests,
   listGdns,
 } from '../../../backend/services/dispatchService';
+import { cancelSalesOrderPooledReturn } from '../../../backend/services/returnsService';
+import { getSerialRulesConfig } from '../../../backend/services/configService';
+import { inspectSerialsForOutwardWarnings } from '../../../backend/services/retestingService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
@@ -43,6 +46,9 @@ export default function DispatchPage() {
 
   const [activeDispatch, setActiveDispatch] = useState(null);
   const [selectedLotId, setSelectedLotId] = useState('');
+  const [scanSerialsText, setScanSerialsText] = useState('');
+  const [scanEveryFgSerial, setScanEveryFgSerial] = useState(false);
+  const [retestWarnings, setRetestWarnings] = useState([]);
   const [vehicleNo, setVehicleNo] = useState('');
   const [transporter, setTransporter] = useState('');
   const [saving, setSaving] = useState(false);
@@ -132,6 +138,10 @@ export default function DispatchPage() {
       )
     );
 
+    getSerialRulesConfig()
+      .then((c) => setScanEveryFgSerial(Boolean(c.scanEveryFgSerial)))
+      .catch(() => {});
+
     return () => unsubs.forEach((u) => u());
   }, []);
 
@@ -168,6 +178,8 @@ export default function DispatchPage() {
       (s) => s.itemCode === dsp.itemCode && Number(s.qty || 0) >= Number(dsp.requestedQty || 0)
     );
     setSelectedLotId(matching[0]?.id || '');
+    setScanSerialsText('');
+    setRetestWarnings([]);
     setVehicleNo('');
     setTransporter('');
   }
@@ -181,10 +193,36 @@ export default function DispatchPage() {
     : [];
 
   const chosenLot = eligibleLots.find((s) => s.id === selectedLotId);
+  const parsedScanSerials = scanSerialsText
+    .split(/[\r\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const previewSerials =
-    chosenLot && activeDispatch
-      ? (chosenLot.serialNumbers || []).slice(0, Number(activeDispatch.requestedQty || 0))
-      : [];
+    scanEveryFgSerial && parsedScanSerials.length > 0
+      ? parsedScanSerials
+      : chosenLot && activeDispatch
+        ? (chosenLot.serialNumbers || []).slice(0, Number(activeDispatch.requestedQty || 0))
+        : [];
+  const previewSerialKey = previewSerials.join('|');
+
+  useEffect(() => {
+    let active = true;
+    const serialList = previewSerialKey ? previewSerialKey.split('|') : [];
+    const task =
+      serialList.length === 0
+        ? Promise.resolve([])
+        : inspectSerialsForOutwardWarnings(serialList);
+    task
+      .then((res) => {
+        if (active) setRetestWarnings(res);
+      })
+      .catch(() => {
+        if (active) setRetestWarnings([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [previewSerialKey]);
 
   async function handleIssueGdn(e) {
     e.preventDefault();
@@ -195,7 +233,8 @@ export default function DispatchPage() {
         {
           dispatchId: activeDispatch.id,
           fgStockDocId: selectedLotId,
-          selectedSerials: previewSerials,
+          selectedSerials: scanEveryFgSerial ? null : previewSerials,
+          scannedSerials: scanEveryFgSerial ? parsedScanSerials : null,
           vehicleNo,
           transporter,
         },
@@ -403,6 +442,30 @@ export default function DispatchPage() {
                 {saving ? 'Generating GDN...' : 'Generate GDN (−FG Stock)'}
               </button>
             </div>
+            {scanEveryFgSerial && (
+              <label className="field field-span-full">
+                <span>
+                  Scan Required FG Serials ({parsedScanSerials.length} / {activeDispatch.requestedQty}) *
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={scanSerialsText}
+                  onChange={(e) => setScanSerialsText(e.target.value)}
+                  placeholder="Scan/paste comma-separated serials from the selected lot..."
+                />
+              </label>
+            )}
+            {retestWarnings.length > 0 && (
+              <div className="alert-banner alert-warning field-span-full">
+                <Icon name="alert" size={16} />
+                <span>
+                  <strong>FG Retest Warning:</strong> Serial(s){' '}
+                  {retestWarnings.map((w) => `${w.serial} (${w.computedStatus}, ${w.ageDays}d)`).join(', ')}{' '}
+                  require retesting before outward.
+                </span>
+              </div>
+            )}
             {previewSerials.length > 0 && (
               <div className="field-span-full small">
                 <span className="muted">Serials that will be removed from lot &amp; recorded on GDN: </span>
@@ -471,16 +534,43 @@ export default function DispatchPage() {
                         </td>
                         {canDispatch && (
                           <td className="num nowrap">
-                            {d.status === 'Pending' ? (
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-xs"
-                                onClick={() => openGdnDrawer(d)}
-                              >
-                                Generate GDN
-                              </button>
+                            {d.status !== 'Dispatched' && d.status !== 'Cancelled' ? (
+                              <div className="row-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-xs"
+                                  onClick={() => openGdnDrawer(d)}
+                                >
+                                  Generate GDN
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-outline btn-xs"
+                                  title="Cancel & pool raw item qty back per item (not per GRN batch)"
+                                  onClick={async () => {
+                                    const rawSku = window.prompt(
+                                      `Sales Order Cancel Limitation: raw qty comes back POOLED PER ITEM (not per GRN batch because GDN list cannot tell which batch was still waiting).\n\nEnter raw item code to pool back (e.g. CEL-001):`,
+                                      'CEL-001'
+                                    );
+                                    if (!rawSku) return;
+                                    const q = window.prompt(`Enter raw qty to pool back for ${rawSku}:`, '1');
+                                    if (!q) return;
+                                    try {
+                                      await cancelSalesOrderPooledReturn(
+                                        { dispatchId: d.id, itemCode: rawSku.trim().toUpperCase(), returnQty: Number(q), reason: 'Customer order cancelled' },
+                                        profile
+                                      );
+                                      showToast(`Cancelled ${d.dispatchNumber} & pooled ${q} ${rawSku} per item.`, 'success');
+                                    } catch (err) {
+                                      showToast(formatFirebaseError(err), 'error');
+                                    }
+                                  }}
+                                >
+                                  Cancel Order
+                                </button>
+                              </div>
                             ) : (
-                              <span className="muted small">Completed</span>
+                              <span className="muted small">{d.status}</span>
                             )}
                           </td>
                         )}

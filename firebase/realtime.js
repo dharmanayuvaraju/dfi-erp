@@ -18,7 +18,7 @@ export function subscribeQuery(collectionName, constraints, onData, onError) {
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const rows = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }));
       onData(rows);
     },
     (err) => {

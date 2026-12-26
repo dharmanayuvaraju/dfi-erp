@@ -22,6 +22,7 @@ import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { normalizeGrnRecord } from './grnService';
+import { normalizeIqcCloseReason, normalizeIqcStatus } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
 export const REJECTION_REASONS = [
@@ -92,8 +93,9 @@ export function normalizeIqcRecord(iqc) {
 
   const inwardStatus = iqc.inwardStatus || 'Pending Inward';
   const stockImpacted = Boolean(iqc.stockImpacted);
-  const status = iqc.status || 'Completed';
-  const iqcStatus = iqc.iqcStatus || iqc.status || 'Completed';
+  const status = normalizeIqcStatus(iqc);
+  const closeReason = normalizeIqcCloseReason(iqc);
+  const iqcStatus = iqc.iqcStatus || 'Completed';
 
   const hasItemGaps =
     items.length === 0 ||
@@ -117,6 +119,7 @@ export function normalizeIqcRecord(iqc) {
     ...iqc,
     items,
     status,
+    closeReason,
     iqcStatus,
     inwardStatus,
     stockImpacted,
@@ -131,7 +134,7 @@ export async function listIqcs() {
   const q = query(collection(db, COLLECTIONS.IQC), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
   const rows = snap.docs.map((d) => normalizeIqcRecord({ id: d.id, ...d.data() }));
-  return sortDocsByNumberDesc(rows, 'iqcNumber');
+  return sortDocsByNumberDesc(rows, (r) => r.grnNumber || r.iqcNumber || r.id);
 }
 
 export async function submitIqcInspection({ grnId, lines, notes = '' }, currentUser) {
@@ -164,8 +167,7 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
   const now = serverTimestamp();
 
   const result = await runTransaction(db, async (tx) => {
-    // 1. ALL reads first
-    const iqcCounter = await reserveNextDocNumber(tx, 'IQC', COLLECTIONS.IQC);
+    // 1. ALL reads first (Round 1 Item 2: IQC document ID EQUALS its GRN number!)
     const grnRef = doc(db, COLLECTIONS.GRN, grnId);
     const grnSnap = await tx.get(grnRef);
 
@@ -174,8 +176,14 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
     }
 
     const grn = normalizeGrnRecord({ id: grnSnap.id, ...grnSnap.data() });
-    if (grn.iqcStatus !== 'Pending IQC') {
-      throw new Error(`${grn.grnNumber} has already been inspected (status: ${grn.iqcStatus}).`);
+    const targetGrnNumber = grn.grnNumber || grn.id;
+    const iqcRef = doc(db, COLLECTIONS.IQC, targetGrnNumber);
+    const existingIqcSnap = await tx.get(iqcRef);
+    if (existingIqcSnap.exists()) {
+      throw new Error(`IQC record ${targetGrnNumber} already exists.`);
+    }
+    if (grn.status !== 'Pending IQC' && grn.iqcStatus !== 'Pending IQC') {
+      throw new Error(`${targetGrnNumber} has already been inspected (status: ${grn.status}).`);
     }
 
     const rejectedLinesCount = grn.items.filter(
@@ -184,7 +192,7 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
 
     let rejCounter = null;
     if (rejectedLinesCount > 0) {
-      rejCounter = await reserveNextDocNumber(tx, 'REJ', COLLECTIONS.REJECTIONS, {
+      rejCounter = await reserveNextDocNumber(tx, 'REJ', COLLECTIONS.REJECTED, {
         count: rejectedLinesCount,
       });
     }
@@ -232,15 +240,19 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
     });
 
     const inwardStatus = totalAccepted > 0 ? 'Pending Inward' : 'Inwarded';
+    const closeReason =
+      totalAccepted === 0
+        ? 'Manual-WriteOff'
+        : totalRejected > 0
+          ? 'Resolved'
+          : 'All Passed';
+    const nextGrnStatus = totalAccepted > 0 ? 'IQC Passed' : 'IQC Failed';
 
     // 2. ALL writes (Rule #2: rawStock and rawLog are NEVER touched here!)
-    iqcCounter.commit(now);
-
-    const iqcRef = iqcCounter.docRef || doc(db, COLLECTIONS.IQC, iqcCounter.docNumber);
     tx.set(iqcRef, {
-      iqcNumber: iqcCounter.docNumber,
+      iqcNumber: targetGrnNumber,
       grnId: grn.id,
-      grnNumber: grn.grnNumber || grn.id,
+      grnNumber: targetGrnNumber,
       poNumber: grn.poNumber || '',
       supplierCode: grn.supplierCode || '',
       supplierName: grn.supplierName || '',
@@ -249,7 +261,8 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
       totalAccepted,
       totalRejected,
       notes: String(notes || '').trim(),
-      status: 'Completed',
+      status: 'Closed',
+      closeReason,
       iqcStatus: 'Completed',
       inwardStatus,
       stockImpacted: false,
@@ -261,9 +274,9 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
 
     tx.update(grnRef, {
       items: updatedGrnItems,
-      iqcStatus: 'Completed',
-      iqcNumber: iqcCounter.docNumber,
-      status: totalAccepted > 0 ? 'IQC Completed (Pending Inward)' : 'IQC Rejected',
+      iqcStatus: totalAccepted > 0 ? 'IQC Passed' : 'IQC Failed',
+      iqcNumber: targetGrnNumber,
+      status: nextGrnStatus,
       stockImpacted: false,
       updatedAt: now,
       updatedBy: currentUser.email,
@@ -275,22 +288,27 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
       for (const item of iqcItems) {
         if (item.rejectedQty > 0) {
           const rejNumber = rejCounter.docNumbers[idx];
-          const rejRef = rejCounter.docRefs[idx] || doc(db, COLLECTIONS.REJECTIONS, rejNumber);
+          const rejRef = rejCounter.docRefs[idx] || doc(db, COLLECTIONS.REJECTED, rejNumber);
           idx += 1;
           createdRejections.push(rejNumber);
           tx.set(rejRef, {
             rejectionNumber: rejNumber,
+            type: 'IQC_REJECTION',
             sourceType: 'IQC',
-            iqcId: iqcCounter.docNumber,
-            iqcNumber: iqcCounter.docNumber,
+            iqcId: targetGrnNumber,
+            iqcNumber: targetGrnNumber,
             grnId: grn.id,
-            grnNumber: grn.grnNumber || grn.id,
+            grnNumber: targetGrnNumber,
             poNumber: grn.poNumber || '',
             supplierName: grn.supplierName || '',
             itemCode: item.itemCode,
             description: item.description,
             uom: item.uom,
             qty: item.rejectedQty,
+            activeBalance: item.rejectedQty,
+            location: 'IQC',
+            reference: targetGrnNumber,
+            outwardSegments: [],
             reason: item.rejectionReason,
             status: 'Open',
             dispositionNote: '',
@@ -304,8 +322,8 @@ export async function submitIqcInspection({ grnId, lines, notes = '' }, currentU
     }
 
     return {
-      iqcNumber: iqcCounter.docNumber,
-      grnNumber: grn.grnNumber || grn.id,
+      iqcNumber: targetGrnNumber,
+      grnNumber: targetGrnNumber,
       totalAccepted,
       totalRejected,
       inwardStatus,

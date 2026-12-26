@@ -14,8 +14,10 @@ import {
 import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
+import { canUserCost } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
+import { formatInr } from '../utils/formatters';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
@@ -33,6 +35,7 @@ export default function ItemsPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
   const canEdit = canRoleAccess(role, ['purchase', 'stores']);
+  const showCost = canUserCost(profile);
 
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -289,17 +292,19 @@ export default function ItemsPage() {
                 onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })}
               />
             </label>
-            <label className="field">
-              <span>Reference Unit Cost (₹)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={form.unitCost}
-                onChange={(e) => setForm({ ...form, unitCost: e.target.value })}
-              />
-            </label>
+            {showCost && (
+              <label className="field">
+                <span>Reference Unit Cost (₹)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={form.unitCost}
+                  onChange={(e) => setForm({ ...form, unitCost: e.target.value })}
+                />
+              </label>
+            )}
             <label className="field checkbox-field">
               <input
                 type="checkbox"
@@ -363,7 +368,7 @@ export default function ItemsPage() {
                 <th>Category</th>
                 <th>UOM</th>
                 <th className="num">Reorder Level</th>
-                <th className="num">Std Cost (₹)</th>
+                {showCost && <th className="num">Std Cost (₹)</th>}
                 <th>Status</th>
                 {canEdit && <th className="num">Actions</th>}
               </tr>
@@ -404,7 +409,7 @@ export default function ItemsPage() {
                     </td>
                     <td>{item.uom}</td>
                     <td className="num">{item.reorderLevel}</td>
-                    <td className="num">{Number(item.unitCost || 0).toLocaleString()}</td>
+                    {showCost && <td className="num">{formatInr(Number(item.unitCost || 0))}</td>}
                     <td>
                       <span
                         className={`badge ${item.active !== false ? 'badge-emerald' : 'badge-slate'}`}

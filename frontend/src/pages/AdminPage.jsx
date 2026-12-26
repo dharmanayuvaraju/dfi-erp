@@ -38,6 +38,13 @@ import {
 import AuditTimeFilter from '../components/AuditTimeFilter';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
+import {
+  AccountabilityAndIntegrityPanel,
+  BulkExportNotifyPanel,
+  PcaReconciliationPanel,
+  RawLogEditorPanel,
+  UserPermissionsMatrix,
+} from '../components/AdminAdvancedTools';
 
 const ALL_COLLECTIONS = Object.values(COLLECTIONS);
 
@@ -463,6 +470,18 @@ export default function AdminPage() {
         </section>
       )}
 
+      {profile?.role !== 'admin' && (
+        <div className="alert-banner alert-warning" role="status">
+          <Icon name="shield" size={18} />
+          <div>
+            <strong>Mode vs Role Guard (Round 6.6):</strong> You opened Settings via the{' '}
+            <code>Admin</code> mode (current role: <code>{profile?.role || 'unknown'}</code>). Saving{' '}
+            <code>users</code>, <code>config</code>, <code>bulkImports</code>, or editing{' '}
+            <code>rawLog</code> requires the <strong>admin role</strong> — Firestore rules will reject non-admin writes.
+          </div>
+        </div>
+      )}
+
       <div className="subtabs">
         <button
           type="button"
@@ -470,6 +489,34 @@ export default function AdminPage() {
           onClick={() => setTab('reconciliation')}
         >
           Reconciliation &amp; Health {issueCount > 0 ? `(${issueCount})` : '✓'}
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${tab === 'rawlog' ? 'active' : ''}`}
+          onClick={() => setTab('rawlog')}
+        >
+          Raw Log Editor
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${tab === 'pca' ? 'active' : ''}`}
+          onClick={() => setTab('pca')}
+        >
+          PCA Reconciliation
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${tab === 'accountability' ? 'active' : ''}`}
+          onClick={() => setTab('accountability')}
+        >
+          Accountability &amp; Serial Trail
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${tab === 'importexport' ? 'active' : ''}`}
+          onClick={() => setTab('importexport')}
+        >
+          Import / Export / Notify
         </button>
         <button
           type="button"
@@ -483,7 +530,7 @@ export default function AdminPage() {
           className={`tab-btn ${tab === 'users' ? 'active' : ''}`}
           onClick={() => setTab('users')}
         >
-          Users &amp; Roles ({users.length})
+          Users &amp; Modes ({users.length})
         </button>
         <button
           type="button"
@@ -1051,8 +1098,14 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+          <UserPermissionsMatrix users={users} onReload={loadOverview} />
         </section>
       )}
+
+      {tab === 'rawlog' && <RawLogEditorPanel />}
+      {tab === 'pca' && <PcaReconciliationPanel />}
+      {tab === 'accountability' && <AccountabilityAndIntegrityPanel />}
+      {tab === 'importexport' && <BulkExportNotifyPanel />}
 
       {/* TAB: Document Counters */}
       {tab === 'counters' && (
@@ -1100,8 +1153,14 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+          <UserPermissionsMatrix users={users} onReload={loadOverview} />
         </section>
       )}
+
+      {tab === 'rawlog' && <RawLogEditorPanel />}
+      {tab === 'pca' && <PcaReconciliationPanel />}
+      {tab === 'accountability' && <AccountabilityAndIntegrityPanel />}
+      {tab === 'importexport' && <BulkExportNotifyPanel />}
 
       {/* TAB: Read-Only Firestore Browser */}
       {tab === 'browser' && (
@@ -1207,8 +1266,14 @@ export default function AdminPage() {
               </tbody>
             </table>
           </div>
+          <UserPermissionsMatrix users={users} onReload={loadOverview} />
         </section>
       )}
+
+      {tab === 'rawlog' && <RawLogEditorPanel />}
+      {tab === 'pca' && <PcaReconciliationPanel />}
+      {tab === 'accountability' && <AccountabilityAndIntegrityPanel />}
+      {tab === 'importexport' && <BulkExportNotifyPanel />}
 
       <ConfirmDialog
         open={showResetModal}

@@ -22,6 +22,8 @@ import {
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
+import { applyStockMovementInTx, makeMrItemId } from './stockLedgerService';
+import { MOVEMENT_TYPES } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
 export async function listMaterialRequests() {
@@ -197,6 +199,9 @@ export async function createMaterialRequest(
 
     counter.commit(now);
 
+    const woRef = doc(db, COLLECTIONS.ORDERS, workOrder.id);
+    const woSnap = await tx.get(woRef);
+
     const totalRequestedQty = reqLines.reduce((s, l) => s + Number(l.requestedQty), 0);
 
     tx.set(counter.docRef || doc(db, COLLECTIONS.MR, counter.docNumber), {
@@ -216,10 +221,23 @@ export async function createMaterialRequest(
       updatedAt: now,
     });
 
-    reqLines.forEach((l) => {
+    if (woSnap.exists()) {
+      const curRawStatus = woSnap.data().rawStatus || 'Not Requested';
+      if (curRawStatus === 'Not Requested') {
+        tx.update(woRef, {
+          rawStatus: 'Requested',
+          updatedAt: now,
+          updatedBy: currentUser.email,
+        });
+      }
+    }
+
+    reqLines.forEach((l, index) => {
       const qty = Number(l.requestedQty);
-      const itemDocId = `${counter.docNumber}-${l.itemCode}`;
+      const lineNumber = index + 1;
+      const itemDocId = makeMrItemId(counter.docNumber, lineNumber);
       tx.set(doc(db, COLLECTIONS.MR_ITEMS, itemDocId), {
+        lineNumber,
         mrNumber: counter.docNumber,
         woNumber: workOrder.woNumber,
         itemCode: l.itemCode,
@@ -298,9 +316,11 @@ export async function issueMaterialAgainstMrLine(
     const mr = mrSnap.data();
     const line = lineSnap.data();
     const stock = stockSnap.data();
+    const woRef = mr.woId ? doc(db, COLLECTIONS.ORDERS, mr.woId) : null;
+    const woSnap = woRef ? await tx.get(woRef) : null;
 
-    if (mr.status === 'Cancelled') {
-      throw new Error(`${mr.mrNumber} is Cancelled and cannot be issued against.`);
+    if (mr.status === 'Cancelled' || mr.status === 'Rejected') {
+      throw new Error(`${mr.mrNumber} is ${mr.status} and cannot be issued against.`);
     }
     if (stock.itemCode !== line.itemCode) {
       throw new Error(`Stock batch SKU (${stock.itemCode}) does not match requested SKU (${line.itemCode}).`);
@@ -332,12 +352,26 @@ export async function issueMaterialAgainstMrLine(
     const nextMrIssued = prevMrIssued + qty;
     const nextMrStatus =
       mrTotalReq > 0 && nextMrIssued >= mrTotalReq ? 'Fulfilled' : 'Partially Fulfilled';
+    const nextWoRawStatus =
+      nextMrStatus === 'Fulfilled' ? 'Fully Issued' : 'Partial Issue';
 
-    // 2. ALL writes atomically
-    tx.update(stockRef, {
-      qty: nextStockQty,
-      updatedAt: now,
-      updatedBy: currentUser.email,
+    // 2. ALL writes atomically via unified transactional movement engine
+    await applyStockMovementInTx(tx, {
+      scope: 'raw',
+      lotId: stockDocId,
+      preReadSnap: stockSnap,
+      direction: 'OUT',
+      movementType: MOVEMENT_TYPES.MR_ISSUE,
+      subType: 'ISSUE',
+      qty,
+      location: 'Production Shop Floor',
+      referenceDoc: mr.mrNumber || mrId,
+      referenceLineId: mrItemId,
+      woNumber: mr.woNumber || '',
+      grnNumber: stock.grnNumber || stock.sourceGrn || '',
+      performedBy: currentUser,
+      timestamp: now,
+      notes: String(remarks || '').trim() || `Issued against ${mr.mrNumber} (${mr.woNumber}) to ${employee}`,
     });
 
     tx.update(lineRef, {
@@ -354,24 +388,13 @@ export async function issueMaterialAgainstMrLine(
       updatedBy: currentUser.email,
     });
 
-    // Append-only immutable rawLog entry
-    tx.set(doc(collection(db, COLLECTIONS.RAW_LOG)), {
-      itemCode: line.itemCode,
-      description: line.description || line.itemCode,
-      batch: stock.batch,
-      bin: stock.bin,
-      uom: line.uom || stock.uom || 'NOS',
-      type: 'ISSUE',
-      qtyChange: -qty,
-      balanceBefore: available,
-      balanceAfter: nextStockQty,
-      referenceDoc: mr.mrNumber || mrId,
-      woNumber: mr.woNumber || '',
-      issuedToEmployee: employee,
-      reason: String(remarks || '').trim() || `Issued against ${mr.mrNumber} (${mr.woNumber}) to ${employee}`,
-      performedBy: currentUser.email,
-      timestamp: now,
-    });
+    if (woRef && woSnap?.exists()) {
+      tx.update(woRef, {
+        rawStatus: nextWoRawStatus,
+        updatedAt: now,
+        updatedBy: currentUser.email,
+      });
+    }
 
     return {
       mrNumber: mr.mrNumber || mrId,
@@ -379,7 +402,7 @@ export async function issueMaterialAgainstMrLine(
       itemCode: line.itemCode,
       uom: line.uom || 'NOS',
       qty,
-      batch: stock.batch,
+      batch: stock.batch || '',
       bin: stock.bin,
       nextStockQty,
       prevMrStatus: mr.status,

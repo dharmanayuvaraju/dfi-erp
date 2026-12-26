@@ -1,13 +1,5 @@
 // =============================================================================
-// Sales Dispatch & GDN (Goods Dispatch Note) Service
-// =============================================================================
-// CRITICAL BUSINESS RULES:
-// - Creating a Dispatch Request checks available FG stock but does NOT deduct.
-// - Rule #6: Generating a GDN atomically decreases `fgStock`.
-// - Rule #8: FG stock can NEVER become negative.
-// - Section 1.5: Removes PRECISELY the serials written on the GDN from fgStock,
-//   failing the entire transaction if any serial is missing from the lot.
-// - Rule #9 & #10: Writes an append-only `DISPATCH` entry to `fgLog`.
+// Sales Dispatch, Customers & GDN (Goods Dispatch Note) Service (Rounds 1, 3, 4)
 // =============================================================================
 
 import {
@@ -18,28 +10,79 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
+import {
+  applyStockMovementInTx,
+  makeGdnLineId,
+  sanitizeIdSegment,
+} from './stockLedgerService';
+import {
+  MOVEMENT_TYPES,
+  normalizeGdnStatus,
+  normalizeSalesDispatchStatus,
+} from './productionStatuses';
+import { getSerialRulesConfig } from './configService';
 import { logAuditEvent } from './auditService';
+
+export async function listCustomers() {
+  const snap = await getDocs(collection(db, COLLECTIONS.CUSTOMERS));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function upsertCustomer({ name, contact = '', gstin = '', city = '' }, currentUser) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw new Error('Customer name is required.');
+  const id = sanitizeIdSegment(cleanName.toUpperCase().replace(/\s+/g, '-'));
+  await setDoc(
+    doc(db, COLLECTIONS.CUSTOMERS, id),
+    {
+      name: cleanName,
+      contact: String(contact || '').trim(),
+      gstin: String(gstin || '').trim().toUpperCase(),
+      city: String(city || '').trim(),
+      active: true,
+      updatedAt: serverTimestamp(),
+      updatedBy: currentUser?.email || 'system',
+    },
+    { merge: true }
+  );
+  return { id, name: cleanName };
+}
 
 export async function listDispatchRequests() {
   const q = query(collection(db, COLLECTIONS.SALES_DISPATCH), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      ...data,
+      status: normalizeSalesDispatchStatus(data.status, data),
+    };
+  });
   return sortDocsByNumberDesc(rows, 'dispatchNumber');
 }
 
 export async function listGdns() {
   const q = query(collection(db, COLLECTIONS.GDN), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      ...data,
+      status: normalizeGdnStatus(data.status),
+    };
+  });
   return sortDocsByNumberDesc(rows, 'gdnNumber');
 }
 
 export async function createDispatchRequest(
-  { customerName, customerRef = '', item, requestedQty, notes = '' },
+  { customerName, customerRef = '', item, requestedQty, notes = '', status = 'Issued - awaiting GDN' },
   currentUser
 ) {
   const customer = String(customerName || '').trim();
@@ -51,6 +94,7 @@ export async function createDispatchRequest(
     throw new Error('Requested dispatch quantity must be a whole number greater than 0.');
   }
 
+  const normalizedStatus = normalizeSalesDispatchStatus(status);
   const now = serverTimestamp();
 
   const dispatchNumber = await runTransaction(db, async (tx) => {
@@ -68,7 +112,7 @@ export async function createDispatchRequest(
       dispatchedQty: 0,
       gdnNumber: null,
       notes: String(notes || '').trim(),
-      status: 'Pending',
+      status: normalizedStatus,
       createdBy: currentUser.email,
       createdAt: now,
       updatedAt: now,
@@ -77,12 +121,19 @@ export async function createDispatchRequest(
     return counter.docNumber;
   });
 
+  // Ensure customer directory record exists
+  try {
+    await upsertCustomer({ name: customer }, currentUser);
+  } catch {
+    // Non-blocking customer directory upsert
+  }
+
   await logAuditEvent({
     action: 'DISPATCH_REQUEST_CREATED',
     module: 'dispatch',
     performedBy: currentUser,
     docRef: `salesDispatch/${dispatchNumber}`,
-    newStatus: 'Pending',
+    newStatus: normalizedStatus,
     details: `Created dispatch request ${dispatchNumber} for ${customer}: ${qty} × ${item.code}.`,
   });
 
@@ -91,21 +142,40 @@ export async function createDispatchRequest(
 
 /**
  * Atomic GDN Generation:
- * Deducts `fgStock`, validates & removes the EXACT serial numbers written to
- * the GDN from `fgStock.serialNumbers`, creates `gdn`, updates `salesDispatch`,
- * and appends immutable `DISPATCH` entry to `fgLog`.
+ * - Honours `config/serialRules.scanEveryFgSerial` (if true, requires scanned/explicit serial list).
+ * - Removes PRECISELY the serials written to GDN from `fgStock.serialNumbers`.
+ * - Updates `fgRetesting/{serial}.status = 'OUT'` in the same transaction.
+ * - Writes `GD-NNNN-L1` line format inside `gdn`.
  */
 export async function issueGdnForDispatch(
-  { dispatchId, fgStockDocId, selectedSerials = null, vehicleNo = '', transporter = '', notes = '' },
+  {
+    dispatchId,
+    fgStockDocId,
+    selectedSerials = null,
+    scannedSerials = null,
+    vehicleNo = '',
+    transporter = '',
+    notes = '',
+  },
   currentUser
 ) {
   if (!dispatchId) throw new Error('Select a pending dispatch request.');
   if (!fgStockDocId) throw new Error('Select a finished goods lot/bin to dispatch from.');
 
+  const serialRules = await getSerialRulesConfig();
+  const explicitSerials = Array.isArray(scannedSerials) && scannedSerials.length > 0
+    ? scannedSerials
+    : Array.isArray(selectedSerials) && selectedSerials.length > 0
+      ? selectedSerials
+      : null;
+
+  if (serialRules.scanEveryFgSerial && !explicitSerials) {
+    throw new Error('Setting "Require scanning every FG serial before dispatch" is ON: scan or select every serial before issuing GDN.');
+  }
+
   const now = serverTimestamp();
 
   const result = await runTransaction(db, async (tx) => {
-    // 1. ALL reads first
     const gdCounter = await reserveNextDocNumber(tx, 'GD', COLLECTIONS.GDN);
     const dispatchRef = doc(db, COLLECTIONS.SALES_DISPATCH, dispatchId);
     const fgRef = doc(db, COLLECTIONS.FG_STOCK, fgStockDocId);
@@ -136,18 +206,16 @@ export async function issueGdnForDispatch(
       );
     }
 
-    // Strict serial verification & exact removal (Section 1.5)
     const availableSerials = Array.isArray(fg.serialNumbers) ? [...fg.serialNumbers] : [];
     if (availableSerials.length < reqQty) {
       throw new Error(
-        `Lot ${fg.lot} / Bin ${fg.bin} only has ${availableSerials.length} tracked serial(s) for ${reqQty} requested unit(s). Repair serial lists in Admin & Diagnostics first.`
+        `Lot ${fg.lot} / Bin ${fg.bin} only has ${availableSerials.length} tracked serial(s) for ${reqQty} requested unit(s).`
       );
     }
 
-    const dispatchedSerials =
-      Array.isArray(selectedSerials) && selectedSerials.length > 0
-        ? selectedSerials.map((s) => String(s).trim())
-        : availableSerials.slice(0, reqQty);
+    const dispatchedSerials = explicitSerials
+      ? explicitSerials.map((s) => String(s).trim())
+      : availableSerials.slice(0, reqQty);
 
     if (dispatchedSerials.length !== reqQty) {
       throw new Error(
@@ -169,36 +237,65 @@ export async function issueGdnForDispatch(
       dispatchedSet.add(sn);
     }
 
-    const remainingSerials = availableSerials.filter((sn) => !dispatchedSet.has(sn));
-    if (remainingSerials.length !== availableSerials.length - dispatchedSerials.length) {
-      throw new Error('Serial count mismatch while removing dispatched serials. Dispatch aborted.');
-    }
+    const retestSnaps = await Promise.all(
+      dispatchedSerials.map(async (ser) => ({
+        ser,
+        ref: doc(db, COLLECTIONS.FG_RETESTING, ser),
+        snap: await tx.get(doc(db, COLLECTIONS.FG_RETESTING, ser)),
+      }))
+    );
 
-    const nextFgQty = available - reqQty;
+    const gdnNumber = gdCounter.docNumber;
+    const lineId = makeGdnLineId(gdnNumber, 1);
 
-    // 2. ALL writes atomically
     gdCounter.commit(now);
 
-    tx.update(fgRef, {
-      qty: nextFgQty,
-      serialNumbers: remainingSerials,
-      updatedAt: now,
-      updatedBy: currentUser.email,
+    const moveRes = await applyStockMovementInTx(tx, {
+      scope: 'fg',
+      lotId: fgStockDocId,
+      preReadSnap: fgSnap,
+      direction: 'OUT',
+      movementType: MOVEMENT_TYPES.DIRECT_OUTWARD,
+      subType: 'DISPATCH',
+      qty: reqQty,
+      location: `Customer: ${dispatch.customerName}`,
+      referenceDoc: gdnNumber,
+      referenceLineId: lineId,
+      serialNumbers: dispatchedSerials,
+      performedBy: currentUser,
+      timestamp: now,
+      notes: `Dispatched to ${dispatch.customerName} (${dispatch.dispatchNumber})`,
     });
 
-    tx.set(gdCounter.docRef || doc(db, COLLECTIONS.GDN, gdCounter.docNumber), {
-      gdnNumber: gdCounter.docNumber,
+    const gdnLine = {
+      lineId,
+      itemCode: dispatch.itemCode,
+      description: dispatch.description || fg.description || dispatch.itemCode,
+      uom: dispatch.uom || 'SET',
+      qty: reqQty,
+      returnedQty: 0,
+      cancelledQty: 0,
+      lot: fg.lot,
+      bin: fg.bin,
+      fgStockId: fgStockDocId,
+      serialNumbers: dispatchedSerials,
+    };
+
+    tx.set(gdCounter.docRef || doc(db, COLLECTIONS.GDN, gdnNumber), {
+      gdnNumber,
       dispatchId,
       dispatchNumber: dispatch.dispatchNumber || dispatchId,
       customerName: dispatch.customerName,
       customerRef: dispatch.customerRef || '',
       itemCode: dispatch.itemCode,
-      description: dispatch.description || fg.description || dispatch.itemCode,
-      uom: dispatch.uom || 'SET',
+      description: gdnLine.description,
+      uom: gdnLine.uom,
       dispatchedQty: reqQty,
       lot: fg.lot,
       bin: fg.bin,
+      fgStockId: fgStockDocId,
       serialNumbers: dispatchedSerials,
+      lines: [gdnLine],
       vehicleNo: String(vehicleNo || '').trim().toUpperCase(),
       transporter: String(transporter || '').trim(),
       notes: String(notes || '').trim(),
@@ -208,41 +305,41 @@ export async function issueGdnForDispatch(
       updatedAt: now,
     });
 
+    for (const r of retestSnaps) {
+      if (r.snap.exists()) {
+        tx.update(r.ref, { status: 'OUT', lastGdnNumber: gdnNumber, updatedAt: now });
+      } else {
+        tx.set(r.ref, {
+          serial: r.ser,
+          itemCode: dispatch.itemCode,
+          lot: fg.lot,
+          bin: fg.bin,
+          status: 'OUT',
+          lastGdnNumber: gdnNumber,
+          lastAgingDate: now,
+          retestCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
     tx.update(dispatchRef, {
       status: 'Dispatched',
       dispatchedQty: reqQty,
-      gdnNumber: gdCounter.docNumber,
+      gdnNumber,
       dispatchedAt: now,
       updatedAt: now,
       updatedBy: currentUser.email,
     });
 
-    // Append-only immutable fgLog entry with identical serialNumbers
-    tx.set(doc(collection(db, COLLECTIONS.FG_LOG)), {
-      itemCode: dispatch.itemCode,
-      description: dispatch.description || fg.description || dispatch.itemCode,
-      lot: fg.lot,
-      bin: fg.bin,
-      uom: dispatch.uom || 'SET',
-      type: 'DISPATCH',
-      qtyChange: -reqQty,
-      balanceBefore: available,
-      balanceAfter: nextFgQty,
-      serialNumbers: dispatchedSerials,
-      referenceDoc: gdCounter.docNumber,
-      customerName: dispatch.customerName,
-      reason: `Dispatched to ${dispatch.customerName} (${dispatch.dispatchNumber})`,
-      performedBy: currentUser.email,
-      timestamp: now,
-    });
-
     return {
-      gdnNumber: gdCounter.docNumber,
+      gdnNumber,
       dispatchNumber: dispatch.dispatchNumber || dispatchId,
       customerName: dispatch.customerName,
       itemCode: dispatch.itemCode,
       dispatchedQty: reqQty,
-      nextFgQty,
+      nextFgQty: moveRes.balanceAfter,
       dispatchedSerials,
     };
   });
@@ -252,7 +349,7 @@ export async function issueGdnForDispatch(
     module: 'dispatch',
     performedBy: currentUser,
     docRef: `gdn/${result.gdnNumber}`,
-    previousStatus: 'Pending',
+    previousStatus: 'Issued - awaiting GDN',
     newStatus: 'Dispatched',
     details: `Issued ${result.gdnNumber} for ${result.customerName}: ${result.dispatchedQty} × ${result.itemCode} (${result.dispatchedSerials.join(', ')}). Remaining lot stock: ${result.nextFgQty}.`,
   });

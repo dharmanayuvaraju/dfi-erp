@@ -4,7 +4,7 @@ import { useAuth } from './context/useAuth';
 import { ToastProvider } from './context/ToastContext';
 import { useToast } from './context/useToast';
 import { ALL_NAV_ITEMS, getNavItemById } from './constants/navigation';
-import { canRoleAccess } from './constants/roles';
+import { canProfileAccessModule } from './constants/roles';
 import Layout from './components/Layout';
 import AccessDenied from './components/AccessDenied';
 import LoginPage from './pages/LoginPage';
@@ -12,15 +12,25 @@ import DashboardPage from './pages/DashboardPage';
 import ItemsPage from './pages/ItemsPage';
 import SuppliersPage from './pages/SuppliersPage';
 import ProcurementPage from './pages/ProcurementPage';
+import InwardPipelinePage from './pages/InwardPipelinePage';
+import CostingPage from './pages/CostingPage';
 import GrnPage from './pages/GrnPage';
 import IqcPage from './pages/IqcPage';
 import RawStockPage from './pages/RawStockPage';
+import MasterStockPage from './pages/MasterStockPage';
 import RejectionsPage from './pages/RejectionsPage';
+import OrderReturnsPage from './pages/OrderReturnsPage';
+import GdnReturnsPage from './pages/GdnReturnsPage';
+import ApprovalsPage from './pages/ApprovalsPage';
+import ReturnablesPage from './pages/ReturnablesPage';
 import BomPage from './pages/BomPage';
 import ProductionPage from './pages/ProductionPage';
+import ProjectionPage from './pages/ProjectionPage';
 import MrPage from './pages/MrPage';
 import MaterialIssuePage from './pages/MaterialIssuePage';
+import MrAnalyticsPage from './pages/MrAnalyticsPage';
 import FinishedGoodsPage from './pages/FinishedGoodsPage';
+import FgRetestingPage from './pages/FgRetestingPage';
 import DispatchPage from './pages/DispatchPage';
 import ReportsPage from './pages/ReportsPage';
 import TrainingPage from './pages/TrainingPage';
@@ -28,22 +38,32 @@ import AdminPage from './pages/AdminPage';
 import ModulePlaceholderPage from './pages/ModulePlaceholderPage';
 import StartupSplash from './components/StartupSplash';
 
-// Friendly URL hash mapping (e.g. #/purchase-orders, #/grn, #/finished-goods)
 const SLUG_TO_ID = {
   dashboard: 'dashboard',
   items: 'items',
   suppliers: 'suppliers',
   'purchase-orders': 'procurement',
   procurement: 'procurement',
+  'inward-pipeline': 'inward-pipeline',
+  'cost-update': 'cost-update',
   bom: 'bom',
   grn: 'grn',
   iqc: 'iqc',
   'raw-stock': 'raw-stock',
+  stock: 'raw-stock',
+  'master-stock': 'master-stock',
   rejections: 'rejections',
+  'order-returns': 'order-returns',
+  'gdn-returns': 'gdn-returns',
+  approvals: 'approvals',
+  returnables: 'returnables',
   production: 'production',
+  projection: 'projection',
   mr: 'mr',
   'material-issue': 'material-issue',
+  'mr-analytics': 'mr-analytics',
   'finished-goods': 'finished-goods',
+  'fg-retesting': 'fg-retesting',
   dispatch: 'dispatch',
   reports: 'reports',
   training: 'training',
@@ -102,7 +122,7 @@ function ErpAppShell() {
   }
 
   const currentModule = getNavItemById(activePage);
-  const allowed = canRoleAccess(role, currentModule.allowedRoles);
+  const allowed = canProfileAccessModule(profile, currentModule);
 
   async function handleLogout() {
     await logout();
@@ -120,24 +140,44 @@ function ErpAppShell() {
         return <SuppliersPage />;
       case 'procurement':
         return <ProcurementPage />;
+      case 'inward-pipeline':
+        return <InwardPipelinePage />;
+      case 'cost-update':
+        return <CostingPage />;
       case 'grn':
         return <GrnPage />;
       case 'iqc':
         return <IqcPage />;
       case 'raw-stock':
         return <RawStockPage />;
+      case 'master-stock':
+        return <MasterStockPage />;
       case 'rejections':
         return <RejectionsPage />;
+      case 'order-returns':
+        return <OrderReturnsPage />;
+      case 'gdn-returns':
+        return <GdnReturnsPage />;
+      case 'approvals':
+        return <ApprovalsPage />;
+      case 'returnables':
+        return <ReturnablesPage />;
       case 'bom':
         return <BomPage />;
       case 'production':
         return <ProductionPage />;
+      case 'projection':
+        return <ProjectionPage />;
       case 'mr':
         return <MrPage />;
       case 'material-issue':
         return <MaterialIssuePage />;
+      case 'mr-analytics':
+        return <MrAnalyticsPage />;
       case 'finished-goods':
         return <FinishedGoodsPage />;
+      case 'fg-retesting':
+        return <FgRetestingPage />;
       case 'dispatch':
         return <DispatchPage />;
       case 'reports':
@@ -168,6 +208,7 @@ function ErpAppShell() {
         <AccessDenied
           moduleItem={currentModule}
           currentRole={role}
+          profile={profile}
           onBack={() => navigate('dashboard')}
         />
       ) : (

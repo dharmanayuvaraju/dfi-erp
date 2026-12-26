@@ -10,6 +10,7 @@ import {
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
+import { normalizePoStatus } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
 /**
@@ -45,9 +46,17 @@ export function normalizePoRecord(po) {
   const totalReceivedQty = items.reduce((s, l) => s + l.receivedQty, 0);
   const totalPendingQty = Math.max(0, totalOrderedQty - totalReceivedQty);
   const totalAmount = items.reduce((s, l) => s + l.amount, 0);
+  const normalizedStatus = normalizePoStatus(po.status);
+  const expMs = po.expectedDate ? new Date(po.expectedDate).getTime() : NaN;
+  const isClosed = ['Received', 'Short-closed', 'Cancelled'].includes(normalizedStatus);
+  const overdue = Boolean(
+    po.overdue || (!isClosed && !Number.isNaN(expMs) && expMs < Date.now() - 86400000)
+  );
 
   return {
     ...po,
+    status: normalizedStatus,
+    overdue,
     items,
     totalOrderedQty,
     totalReceivedQty,
@@ -115,7 +124,8 @@ export async function createPurchaseOrder({ supplier, lines, expectedDate = '', 
       totalAmount,
       expectedDate: expectedDate || null,
       notes: String(notes || '').trim(),
-      status: 'Pending',
+      status: 'Open',
+      overdue: false,
       createdBy: currentUser.email,
       createdAt: now,
       updatedAt: now,
@@ -129,8 +139,8 @@ export async function createPurchaseOrder({ supplier, lines, expectedDate = '', 
     module: 'procurement',
     performedBy: currentUser,
     docRef: `purchaseOrders/${poNumber}`,
-    newStatus: 'Pending',
-    details: `Created ${poNumber} for ${supplier.name} (${normalizedLines.length} item(s), total qty ${totalOrderedQty}, ₹${totalAmount.toLocaleString()}).`,
+    newStatus: 'Open',
+    details: `Created ${poNumber} for ${supplier.name} (${normalizedLines.length} item(s), total qty ${totalOrderedQty}).`,
   });
 
   return poNumber;
@@ -150,7 +160,7 @@ export async function cancelPurchaseOrder(po, reason, currentUser) {
     if (live.totalReceivedQty > 0) {
       throw new Error('Cannot cancel a PO that already has GRN receipts.');
     }
-    if (live.status === 'Cancelled' || live.status === 'Completed') {
+    if (['Cancelled', 'Received', 'Short-closed'].includes(live.status)) {
       throw new Error(`PO is already ${live.status}.`);
     }
     tx.update(poRef, {

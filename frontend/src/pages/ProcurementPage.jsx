@@ -13,15 +13,17 @@ import {
 import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
+import { canUserCost } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
+import { formatInr } from '../utils/formatters';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
 function statusBadge(status) {
-  if (status === 'Completed') return 'badge-emerald';
-  if (status === 'Partially Received') return 'badge-blue';
-  if (status === 'Cancelled') return 'badge-rose';
+  if (status === 'Received' || status === 'Completed') return 'badge-emerald';
+  if (status === 'Partly received' || status === 'Partially Received' || status === 'Received - replacement awaited') return 'badge-blue';
+  if (status === 'Cancelled' || status === 'Short-closed') return 'badge-rose';
   return 'badge-amber';
 }
 
@@ -33,6 +35,7 @@ export default function ProcurementPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
   const canCreate = canRoleAccess(role, ['purchase']);
+  const showCost = canUserCost(profile);
 
   const [orders, setOrders] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
@@ -357,21 +360,25 @@ export default function ProcurementPage() {
                         onChange={(e) => updateLine(idx, { orderedQty: e.target.value })}
                       />
                     </label>
-                    <label className="field">
-                      <span>Rate (₹) *</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        required
-                        value={line.rate}
-                        onChange={(e) => updateLine(idx, { rate: e.target.value })}
-                      />
-                    </label>
-                    <div className="po-line-total">
-                      <span className="muted small">Amount</span>
-                      <strong>₹{Number.isNaN(lineAmt) ? '0' : lineAmt.toLocaleString()}</strong>
-                    </div>
+                    {showCost && (
+                      <label className="field">
+                        <span>Rate (₹) *</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          required
+                          value={line.rate}
+                          onChange={(e) => updateLine(idx, { rate: e.target.value })}
+                        />
+                      </label>
+                    )}
+                    {showCost && (
+                      <div className="po-line-total">
+                        <span className="muted small">Amount</span>
+                        <strong>{formatInr(Number.isNaN(lineAmt) ? 0 : lineAmt)}</strong>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="icon-btn"
@@ -385,10 +392,12 @@ export default function ProcurementPage() {
                   </div>
                 );
               })}
-              <div className="po-grand-total">
-                <span>PO Grand Total</span>
-                <strong>₹{draftTotal.toLocaleString()}</strong>
-              </div>
+              {showCost && (
+                <div className="po-grand-total">
+                  <span>PO Ordered Total</span>
+                  <strong>{formatInr(draftTotal)}</strong>
+                </div>
+              )}
             </div>
 
             <label className="field">
@@ -428,8 +437,12 @@ export default function ProcurementPage() {
                 </span>
               </h2>
               <p className="muted small">
-                Pending Qty: <strong>{selectedPo.totalPendingQty}</strong> · Total Value:{' '}
-                <strong>₹{selectedPo.totalAmount.toLocaleString()}</strong>
+                Pending Qty: <strong>{selectedPo.totalPendingQty}</strong>
+                {showCost && (
+                  <>
+                    {' '}· Total Ordered Value: <strong>{formatInr(selectedPo.totalAmount)}</strong>
+                  </>
+                )}
                 {selectedPo.notes ? ` · ${selectedPo.notes}` : ''}
               </p>
             </div>
@@ -450,8 +463,8 @@ export default function ProcurementPage() {
                   <th className="num">Ordered</th>
                   <th className="num">Received</th>
                   <th className="num">Pending</th>
-                  <th className="num">Rate (₹)</th>
-                  <th className="num">Amount (₹)</th>
+                  {showCost && <th className="num">Rate (₹)</th>}
+                  {showCost && <th className="num">Amount (₹)</th>}
                 </tr>
               </thead>
               <tbody>
@@ -468,8 +481,8 @@ export default function ProcurementPage() {
                           {pending} {l.uom}
                         </strong>
                       </td>
-                      <td className="num">{l.rate.toLocaleString()}</td>
-                      <td className="num">{l.amount.toLocaleString()}</td>
+                      {showCost && <td className="num">{formatInr(l.rate)}</td>}
+                      {showCost && <td className="num">{formatInr(l.amount)}</td>}
                     </tr>
                   );
                 })}
@@ -486,8 +499,12 @@ export default function ProcurementPage() {
               Purchase Order History <span className="badge badge-slate">{filtered.length}</span>
             </h2>
             <p className="muted small">
-              Ordered vs Received quantities across GRNs · Active Spend (excl. test):{' '}
-              <strong>₹{nonTestTotalSpend.toLocaleString()}</strong>
+              Ordered vs Received quantities across GRNs (cost lives on GRN)
+              {showCost && (
+                <>
+                  {' '}· Active Ordered Spend (excl. test): <strong>{formatInr(nonTestTotalSpend)}</strong>
+                </>
+              )}
             </p>
           </div>
           <div className="toolbar-actions">
@@ -505,9 +522,11 @@ export default function ProcurementPage() {
               onChange={(e) => setStatusFilter(e.target.value)}
             >
               <option value="All">All Statuses</option>
-              <option value="Pending">Pending</option>
-              <option value="Partially Received">Partially Received</option>
-              <option value="Completed">Completed</option>
+              <option value="Open">Open</option>
+              <option value="Partly received">Partly received</option>
+              <option value="Received - replacement awaited">Received - replacement awaited</option>
+              <option value="Received">Received</option>
+              <option value="Short-closed">Short-closed</option>
               <option value="Cancelled">Cancelled</option>
             </select>
             <input
@@ -529,7 +548,7 @@ export default function ProcurementPage() {
                 <th className="num">Ordered</th>
                 <th className="num">Received</th>
                 <th className="num">Pending</th>
-                <th className="num">Total (₹)</th>
+                {showCost && <th className="num">Total (₹)</th>}
                 <th>Status</th>
                 <th className="num">Actions</th>
               </tr>
@@ -567,7 +586,7 @@ export default function ProcurementPage() {
                     <td className="num">{po.totalOrderedQty}</td>
                     <td className="num">{po.totalReceivedQty}</td>
                     <td className="num"><strong>{po.totalPendingQty}</strong></td>
-                    <td className="num">{po.totalAmount.toLocaleString()}</td>
+                    {showCost && <td className="num">{formatInr(po.totalAmount)}</td>}
                     <td>
                       <span className={`badge ${statusBadge(po.status)}`}>{po.status}</span>
                     </td>

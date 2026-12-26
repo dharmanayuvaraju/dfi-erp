@@ -16,8 +16,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { extractDocSequence } from './counterService';
-import { extractSerialSequence } from './fgService';
+import { getPeriodParts } from './counterService';
+import { buildUserPermissionFields } from './accessControlService';
 import { evaluateDiagnostics, runFullDiagnostics } from './diagnosticsService';
 import { buildSeedDataset, SEED_VERSION } from './seedService';
 import { logAuditEvent } from './auditService';
@@ -27,11 +27,36 @@ export async function listAllUsers() {
   return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
 
-export async function updateUserRoleAndStatus(targetUser, { role, active }, currentUser) {
+export async function updateUserRoleAndStatus(targetUser, updates, currentUser) {
   if (!targetUser?.uid) throw new Error('Invalid user.');
+  if (currentUser?.role !== 'admin') {
+    throw new Error('Only Admin role can modify user permissions or config.');
+  }
+
+  const nextRole = updates.role || targetUser.role || 'user';
+  const nextActive = updates.active !== undefined ? Boolean(updates.active) : targetUser.active !== false;
+  const built = buildUserPermissionFields({
+    role: nextRole,
+    username: targetUser.username || (targetUser.email || '').split('@')[0],
+    email: targetUser.email || '',
+    displayName: updates.displayName || targetUser.displayName || '',
+    department: updates.department || targetUser.department || '',
+    allowedModes: updates.allowedModes !== undefined ? updates.allowedModes : targetUser.allowedModes,
+    allowedReports: updates.allowedReports !== undefined ? updates.allowedReports : targetUser.allowedReports,
+    canCost: updates.canCost !== undefined ? updates.canCost : targetUser.canCost,
+    stockCsv: updates.stockCsv !== undefined ? updates.stockCsv : targetUser.stockCsv,
+    attentionCards: updates.attentionCards !== undefined ? updates.attentionCards : targetUser.attentionCards,
+  });
+
   await updateDoc(doc(db, COLLECTIONS.USERS, targetUser.uid), {
-    role,
-    active: Boolean(active),
+    role: nextRole,
+    active: nextActive,
+    allowedModes: built.allowedModes,
+    allowedReports: built.allowedReports,
+    canCost: built.canCost,
+    stockCsv: built.stockCsv,
+    attentionCards: built.attentionCards,
+    accessV2: true,
     updatedAt: serverTimestamp(),
     updatedBy: currentUser.email,
   });
@@ -42,8 +67,8 @@ export async function updateUserRoleAndStatus(targetUser, { role, active }, curr
     performedBy: currentUser,
     docRef: `users/${targetUser.uid}`,
     previousStatus: `${targetUser.role}/${targetUser.active ? 'active' : 'inactive'}`,
-    newStatus: `${role}/${active ? 'active' : 'inactive'}`,
-    details: `Updated ${targetUser.email} role to "${role}" and active=${Boolean(active)}.`,
+    newStatus: `${nextRole}/${nextActive ? 'active' : 'inactive'}`,
+    details: `Updated ${targetUser.email} role="${nextRole}", active=${nextActive}, canCost=${built.canCost}, modes=${built.allowedModes.length}.`,
   });
 }
 
@@ -108,50 +133,52 @@ async function commitInChunks(ops) {
 export async function resetMutableDemoData(currentUser) {
   const resetCollections = [
     COLLECTIONS.SUPPLIERS,
+    COLLECTIONS.CUSTOMERS,
     COLLECTIONS.ITEMS,
     COLLECTIONS.BOMS,
+    COLLECTIONS.ERP_SKU_SETTINGS,
     COLLECTIONS.PURCHASE_ORDERS,
     COLLECTIONS.GRN,
     COLLECTIONS.IQC,
-    COLLECTIONS.REJECTIONS,
+    COLLECTIONS.REJECTED,
+    COLLECTIONS.ORDER_RETURNS,
+    COLLECTIONS.GDN_RETURNS,
+    COLLECTIONS.RETURNABLE_LOANS,
     COLLECTIONS.RAW_STOCK,
     COLLECTIONS.RAW_LOG,
-    COLLECTIONS.PRODUCTION_ORDERS,
+    COLLECTIONS.RAW_LOG_AUDIT,
+    COLLECTIONS.ORDERS,
     COLLECTIONS.MR,
     COLLECTIONS.MR_ITEMS,
     COLLECTIONS.FG_STOCK,
     COLLECTIONS.FG_LOG,
+    COLLECTIONS.FG_RETESTING,
     COLLECTIONS.SALES_DISPATCH,
     COLLECTIONS.GDN,
-    COLLECTIONS.META,
+    COLLECTIONS.BULK_IMPORTS,
   ];
 
-  // 1. Build staged target dataset in memory
+  const { yy, yymm } = getPeriodParts();
   const now = serverTimestamp();
   const staged = buildSeedDataset(currentUser.email, now);
 
-  // Compute exact max sequence numbers present in staged dataset (2.2)
-  const maxSeqFor = (prefix, docs, field) =>
-    docs.reduce((max, d) => Math.max(max, extractDocSequence(d[field] || d.id, prefix)), 0);
-
-  let maxSerial = 0;
-  for (const row of staged.fgStock) {
-    for (const sn of row.serialNumbers || []) {
-      maxSerial = Math.max(maxSerial, extractSerialSequence(sn));
-    }
-  }
-
   const counterTargets = {
-    PO: Math.max(3, maxSeqFor('PO', staged.purchaseOrders, 'poNumber')),
-    GR: Math.max(2, maxSeqFor('GR', staged.grn, 'grnNumber')),
-    IQC: Math.max(1, maxSeqFor('IQC', staged.iqc, 'iqcNumber')),
-    REJ: Math.max(1, maxSeqFor('REJ', staged.rejections.filter((r) => r.id.startsWith('REJ-')), 'rejectionNumber')),
-    RET: Math.max(0, maxSeqFor('RET', staged.rejections.filter((r) => r.id.startsWith('RET-')), 'rejectionNumber')),
-    WO: Math.max(1, maxSeqFor('WO', staged.productionOrders, 'woNumber')),
-    MR: Math.max(1, maxSeqFor('MR', staged.mr, 'mrNumber')),
-    DSP: Math.max(1, maxSeqFor('DSP', staged.salesDispatch, 'dispatchNumber')),
-    GD: Math.max(0, maxSeqFor('GD', staged.gdn, 'gdnNumber')),
-    FG_SERIAL: Math.max(14, maxSerial),
+    [`PO-${yy}`]: staged.purchaseOrders.length,
+    [`GR-${yy}`]: staged.grn.filter((g) => !g.isPseudo).length,
+    [`OB-${yy}`]: staged.grn.filter((g) => String(g.id).startsWith('OB-')).length,
+    [`ADJ-${yy}`]: 0,
+    [`SA-${yy}`]: 0,
+    [`JW-${yy}`]: 0,
+    [`REJ-${yy}`]: staged.rejected.length,
+    [`RET-${yy}`]: 0,
+    [`WO-${yymm}`]: staged.orders.length,
+    [`MR-${yy}`]: staged.mr.length,
+    [`DSP-${yy}`]: staged.salesDispatch.length,
+    [`LOAN-${yy}`]: 0,
+    [`PCA-${yymm}`]: 0,
+    [`BULK-${yy}`]: 0,
+    GD: 0,
+    FG_SERIAL: 14,
   };
 
   staged.counters = Object.entries(counterTargets).map(([id, current]) => ({
@@ -161,7 +188,6 @@ export async function resetMutableDemoData(currentUser) {
     updatedAt: now,
   }));
 
-  // 2. Run diagnostics BEFORE writing anything to Firestore (Section 2.3)
   const preCheck = evaluateDiagnostics(staged);
   if (preCheck.issues.length > 0) {
     const err = new Error('Reset aborted: the dataset would not reconcile. Nothing was changed.');
@@ -170,7 +196,6 @@ export async function resetMutableDemoData(currentUser) {
     throw err;
   }
 
-  // 3. Snapshot current docs & counters for cleanup and audit trail
   const [counterSnaps, ...colSnaps] = await Promise.all([
     getDocs(collection(db, COLLECTIONS.COUNTERS)),
     ...resetCollections.map((c) => getDocs(collection(db, c))),
@@ -190,8 +215,8 @@ export async function resetMutableDemoData(currentUser) {
       deleteOps.push({ type: 'delete', ref: d.ref });
     });
   });
+  counterSnaps.docs.forEach((d) => deleteOps.push({ type: 'delete', ref: d.ref }));
 
-  // 4. Execute deletes, then write fresh seeded dataset
   if (deleteOps.length > 0) {
     await commitInChunks(deleteOps);
   }
@@ -204,25 +229,29 @@ export async function resetMutableDemoData(currentUser) {
   };
 
   pushWrites(COLLECTIONS.SUPPLIERS, staged.suppliers);
+  pushWrites(COLLECTIONS.CUSTOMERS, staged.customers);
   pushWrites(COLLECTIONS.ITEMS, staged.items);
   pushWrites(COLLECTIONS.BOMS, staged.boms);
+  pushWrites(COLLECTIONS.ERP_SKU_SETTINGS, staged.erpSkuSettings);
   pushWrites(COLLECTIONS.RAW_STOCK, staged.rawStock);
   pushWrites(COLLECTIONS.RAW_LOG, staged.rawLog);
   pushWrites(COLLECTIONS.FG_STOCK, staged.fgStock);
   pushWrites(COLLECTIONS.FG_LOG, staged.fgLog);
+  pushWrites(COLLECTIONS.FG_RETESTING, staged.fgRetesting);
   pushWrites(COLLECTIONS.PURCHASE_ORDERS, staged.purchaseOrders);
   pushWrites(COLLECTIONS.GRN, staged.grn);
   pushWrites(COLLECTIONS.IQC, staged.iqc);
-  pushWrites(COLLECTIONS.REJECTIONS, staged.rejections);
-  pushWrites(COLLECTIONS.PRODUCTION_ORDERS, staged.productionOrders);
+  pushWrites(COLLECTIONS.REJECTED, staged.rejected);
+  pushWrites(COLLECTIONS.ORDERS, staged.orders);
   pushWrites(COLLECTIONS.MR, staged.mr);
   pushWrites(COLLECTIONS.MR_ITEMS, staged.mrItems);
   pushWrites(COLLECTIONS.SALES_DISPATCH, staged.salesDispatch);
+  pushWrites(COLLECTIONS.CONFIG, staged.configDocs);
   pushWrites(COLLECTIONS.COUNTERS, staged.counters);
 
   writeOps.push({
     type: 'set',
-    ref: doc(db, COLLECTIONS.META, 'seedVersion'),
+    ref: doc(db, COLLECTIONS.CONFIG, 'seedVersion'),
     data: {
       version: SEED_VERSION,
       seededAt: now,

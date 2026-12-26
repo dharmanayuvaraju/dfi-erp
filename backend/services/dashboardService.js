@@ -116,14 +116,15 @@ export async function fetchDashboardData(userRole) {
 
   const pendingPOs = poRes.restricted
     ? null
-    : activePos.filter((d) => ['Pending', 'Open', 'Partially Received'].includes(d.status)).length;
+    : activePos.filter((d) =>
+        ['Open', 'Partly received', 'Received - replacement awaited', 'Pending', 'Partially Received'].includes(d.status)
+      ).length;
 
   const posWaitingGrn = poRes.restricted
     ? 0
     : activePos.filter(
         (d) =>
-          d.status !== 'Cancelled' &&
-          d.status !== 'Completed' &&
+          !['Cancelled', 'Received', 'Short-closed', 'Completed'].includes(d.status) &&
           d.totalOrderedQty > 0 &&
           d.totalReceivedQty === 0
       ).length;
@@ -171,7 +172,7 @@ export async function fetchDashboardData(userRole) {
 
   const pendingDispatches = dispatchRes.restricted
     ? null
-    : activeDispatches.filter((d) => ['Pending', 'Ready'].includes(d.status)).length;
+    : activeDispatches.filter((d) => d.status !== 'Dispatched' && d.status !== 'Cancelled').length;
 
   // Next step priority banner (Item 3):
   // 1) POs with nothing received
@@ -226,7 +227,7 @@ export async function fetchDashboardData(userRole) {
   const pendingDispatchQty = dispatchRes.restricted
     ? 0
     : activeDispatches
-        .filter((d) => ['Pending', 'Ready'].includes(d.status))
+        .filter((d) => d.status !== 'Dispatched' && d.status !== 'Cancelled')
         .reduce((sum, d) => sum + Number(d.requestedQty || 0), 0);
 
   const fgLots = fgStockRes.docs

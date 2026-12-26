@@ -104,3 +104,26 @@ export function describeAuditTimeFilter(preset, customDate) {
   if (preset === 'date' && customDate) return customDate;
   return 'All time';
 }
+
+/**
+ * Formats Indian Rupee currency in Indian grouping (1,725 / 3,24,000),
+ * with no decimals unless there are paise (Round 2).
+ */
+export function formatInr(amount, { showSymbol = true } = {}) {
+  if (amount === null || amount === undefined || amount === '') return '—';
+  const num = Number(amount);
+  if (Number.isNaN(num)) return '—';
+  const rounded = Math.round(num * 100) / 100;
+  const hasPaise = Math.abs(rounded - Math.trunc(rounded)) > 0.0001;
+  const formatted = new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: hasPaise ? 2 : 0,
+    maximumFractionDigits: hasPaise ? 2 : 0,
+  }).format(rounded);
+  return showSymbol ? `₹${formatted}` : formatted;
+}
+
+export function formatInrUnit(amount, uom = '') {
+  const base = formatInr(amount);
+  if (base === '—') return '—';
+  return uom ? `${base} / ${uom}` : base;
+}

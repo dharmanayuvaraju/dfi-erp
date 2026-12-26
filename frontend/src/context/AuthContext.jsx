@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from '../../../firebase/config';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { auth, db } from '../../../firebase/config';
+import { COLLECTIONS } from '../../../firebase/collections';
 import {
   fetchUserProfile,
   formatFirebaseError,
@@ -18,7 +20,12 @@ export function AuthProvider({ children, onAuthTransition }) {
   const [authError, setAuthError] = useState('');
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
+    let unsubProfile = null;
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (unsubProfile) {
+        unsubProfile();
+        unsubProfile = null;
+      }
       setFirebaseUser(user);
       if (!user) {
         setProfile(null);
@@ -29,13 +36,26 @@ export function AuthProvider({ children, onAuthTransition }) {
         const docProfile = await fetchUserProfile(user.uid);
         setProfile(docProfile);
         setAuthError('');
+        // Live listener so permission / canCost / allowedModes changes take effect immediately
+        unsubProfile = onSnapshot(
+          doc(db, COLLECTIONS.USERS, user.uid),
+          (snap) => {
+            if (snap.exists()) {
+              setProfile({ uid: snap.id, ...snap.data() });
+            }
+          },
+          () => {}
+        );
       } catch (err) {
         setAuthError(formatFirebaseError(err));
       } finally {
         setLoading(false);
       }
     });
-    return unsub;
+    return () => {
+      if (unsubProfile) unsubProfile();
+      unsubAuth();
+    };
   }, []);
 
   async function login(email, password) {
@@ -81,4 +101,3 @@ export function AuthProvider({ children, onAuthTransition }) {
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-

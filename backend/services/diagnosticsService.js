@@ -10,11 +10,30 @@
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { extractDocSequence } from './counterService';
+import { extractDocSequence, getSeriesConfig } from './counterService';
 import { extractSerialSequence } from './fgService';
+import { computeLedgerIntegrity, makeFgLotId, makeRawLotId } from './stockLedgerService';
+import {
+  GRN_STATUSES,
+  IQC_STATUSES,
+  ORDER_STATUSES,
+  PO_STATUSES,
+} from './productionStatuses';
 
-const ALLOWED_GRN_DOC_IQC_STATUSES = new Set(['Pending IQC', 'Completed']);
-const ALLOWED_GRN_LINE_IQC_STATUSES = new Set(['Pending IQC', 'Inspected', 'Completed']);
+const ALLOWED_GRN_DOC_IQC_STATUSES = new Set([
+  'Pending IQC',
+  'IQC Passed',
+  'IQC Failed',
+  'Inwarded',
+  'Inspected',
+  'Completed',
+]);
+const ALLOWED_GRN_LINE_IQC_STATUSES = new Set([
+  'Pending IQC',
+  'Inspected',
+  'Completed',
+  'Inwarded',
+]);
 
 export function evaluateDiagnostics({
   items = [],
@@ -54,6 +73,9 @@ export function evaluateDiagnostics({
   // 1. REFERENCE INTEGRITY & SUPPLIER IDENTITY (3.2)
   // ---------------------------------------------------------------------------
   for (const g of grn) {
+    if (g.isPseudo || /^(OB|ADJ|SA|JW)-/i.test(g.id)) {
+      continue; // Pseudo receipts do not reference a vendor PO
+    }
     const poKey = g.poId || g.poNumber;
     const po = poKey ? poMap.get(poKey) : null;
     if (!po) {
@@ -279,8 +301,9 @@ export function evaluateDiagnostics({
   // ---------------------------------------------------------------------------
   for (const q of iqc) {
     const missingFields = [];
-    if (!q.status) missingFields.push('status');
-    if (!q.iqcStatus) missingFields.push('iqcStatus');
+    if (!IQC_STATUSES.includes(q.status) && q.status !== 'Completed') {
+      missingFields.push(`status(${q.status || 'empty'})`);
+    }
     if (!q.inwardStatus) missingFields.push('inwardStatus');
     if (q.totalAccepted === undefined || q.totalAccepted === null) missingFields.push('totalAccepted');
     if (q.totalRejected === undefined || q.totalRejected === null) missingFields.push('totalRejected');
@@ -341,16 +364,16 @@ export function evaluateDiagnostics({
       }
     }
 
-    // Every inwarded IQC item must have a matching rawLog INWARD row with same batch & bin
-    if (Array.isArray(q.items)) {
+    // Every inwarded IQC item must have a matching rawLog INWARD/OPENING row
+    if (Array.isArray(q.items) && !q.isPseudo) {
       for (const l of q.items) {
         if (Number(l.inwardedQty || 0) > 0) {
+          const grnNum = q.grnNumber || q.id;
           const matchLog = rawLog.find(
             (rl) =>
-              rl.type === 'INWARD' &&
-              rl.referenceDoc === (q.iqcNumber || q.id) &&
+              (rl.direction === 'IN' || Number(rl.qtyChange) > 0) &&
+              (rl.referenceDoc === grnNum || rl.referenceDoc === (q.iqcNumber || q.id) || rl.grnNumber === grnNum) &&
               rl.itemCode === l.itemCode &&
-              (!l.batch || rl.batch === l.batch) &&
               (!l.bin || rl.bin === l.bin)
           );
           if (!matchLog) {
@@ -366,7 +389,20 @@ export function evaluateDiagnostics({
     }
   }
 
+  for (const po of purchaseOrders) {
+    if (!PO_STATUSES.includes(po.status)) {
+      pushIssue('error', 'purchaseOrders', `purchaseOrders/${po.id}`, `Invalid PO status "${po.status}".`);
+    }
+  }
+  for (const wo of productionOrders) {
+    if (!ORDER_STATUSES.includes(wo.status)) {
+      pushIssue('error', 'orders', `orders/${wo.id}`, `Invalid Order status "${wo.status}".`);
+    }
+  }
   for (const g of grn) {
+    if (!GRN_STATUSES.includes(g.status)) {
+      pushIssue('error', 'grn', `grn/${g.id}`, `Invalid GRN status "${g.status}".`);
+    }
     if (!ALLOWED_GRN_DOC_IQC_STATUSES.has(g.iqcStatus)) {
       pushIssue(
         'error',
@@ -390,7 +426,7 @@ export function evaluateDiagnostics({
   }
 
   // ---------------------------------------------------------------------------
-  // 5. NUMBERING & FG_SERIAL COUNTER (3.1)
+  // 5. PERIOD-AWARE NUMBERING & FG_SERIAL COUNTER (Round 1.2 & Section 3.1)
   // ---------------------------------------------------------------------------
   const checkPrefix = (prefix, docs, field, collectionName) => {
     let maxSeq = 0;
@@ -404,23 +440,31 @@ export function evaluateDiagnostics({
       const seq = extractDocSequence(num, prefix);
       if (seq > maxSeq) maxSeq = seq;
     }
-    const currentCounter = counterMap.has(prefix) ? counterMap.get(prefix) : 0;
+    const cfg = getSeriesConfig(prefix);
+    const matchingPeriodKeys = Array.from(counterMap.keys()).filter(
+      (k) => k === prefix || k === cfg.counterKey || k.startsWith(`${prefix}-`)
+    );
+    const currentCounter = matchingPeriodKeys.reduce(
+      (max, k) => Math.max(max, counterMap.get(k) || 0),
+      0
+    );
     if (maxSeq > 0 && currentCounter < maxSeq) {
       pushIssue(
         'error',
         'counters',
-        `counters/${prefix}`,
+        `counters/${cfg.counterKey}`,
         `Counter is ${currentCounter}, lower than highest ${prefix} document number (${maxSeq}).`
       );
     }
   };
 
   checkPrefix('PO', purchaseOrders, 'poNumber', 'purchaseOrders');
-  checkPrefix('GR', grn, 'grnNumber', 'grn');
-  checkPrefix('IQC', iqc, 'iqcNumber', 'iqc');
-  checkPrefix('REJ', rejections.filter((r) => (r.rejectionNumber || r.id).startsWith('REJ-')), 'rejectionNumber', 'rejections');
-  checkPrefix('RET', rejections.filter((r) => (r.rejectionNumber || r.id).startsWith('RET-')), 'rejectionNumber', 'rejections');
-  checkPrefix('WO', productionOrders, 'woNumber', 'productionOrders');
+  checkPrefix('GR', grn.filter((g) => !g.isPseudo && !/^(OB|ADJ|SA|JW)-/i.test(g.id)), 'grnNumber', 'grn');
+  checkPrefix('OB', grn.filter((g) => String(g.id).startsWith('OB-')), 'grnNumber', 'grn');
+  checkPrefix('ADJ', grn.filter((g) => String(g.id).startsWith('ADJ-')), 'grnNumber', 'grn');
+  checkPrefix('REJ', rejections.filter((r) => (r.rejectionNumber || r.id).startsWith('REJ-')), 'rejectionNumber', 'rejected');
+  checkPrefix('RET', rejections.filter((r) => (r.rejectionNumber || r.id).startsWith('RET-')), 'rejectionNumber', 'rejected');
+  checkPrefix('WO', productionOrders, 'woNumber', 'orders');
   checkPrefix('MR', mr, 'mrNumber', 'mr');
   checkPrefix('DSP', salesDispatch, 'dispatchNumber', 'salesDispatch');
   checkPrefix('GD', gdn, 'gdnNumber', 'gdn');
@@ -444,99 +488,77 @@ export function evaluateDiagnostics({
   }
 
   // ---------------------------------------------------------------------------
-  // 6. LEDGER RECONCILIATION & ORPHAN LEDGER ROWS
+  // 6. LEDGER INTEGRITY & RECONCILIATION (lot.qty === sum(IN) - sum(OUT))
   // ---------------------------------------------------------------------------
-  const makeKey = (item, batch, bin) => `${item || ''}|${batch || ''}|${bin || ''}`.toUpperCase();
-  const rawStockKeys = new Set(rawStock.map((r) => makeKey(r.itemCode, r.batch, r.bin)));
-  const fgStockKeys = new Set(fgStock.map((r) => makeKey(r.itemCode, r.lot, r.bin)));
+  const ledgerReport = computeLedgerIntegrity({
+    rawStock,
+    rawLog,
+    fgStock,
+    fgLog,
+    grnList: grn,
+  });
 
-  const rawMap = new Map();
-  for (const row of rawStock) {
-    const key = makeKey(row.itemCode, row.batch, row.bin);
-    const entry = rawMap.get(key) || {
-      scope: 'RAW',
-      itemCode: row.itemCode,
-      batchOrLot: row.batch || '—',
-      bin: row.bin || '—',
-      stockQty: 0,
-      ledgerSum: 0,
-    };
-    entry.stockQty += Number(row.qty || 0);
-    rawMap.set(key, entry);
+  for (const d of ledgerReport.driftRows) {
+    pushIssue('error', d.scope, d.docPath, d.reason);
   }
-  for (const log of rawLog) {
-    const key = makeKey(log.itemCode, log.batch, log.bin);
-    if (!rawStockKeys.has(key)) {
-      pushIssue(
-        'error',
-        'rawLog',
-        `rawLog/${log.id}`,
-        `Ledger entry references batch/bin "${log.itemCode} / ${log.batch} / ${log.bin}" that does not exist in rawStock.`
+  for (const o of ledgerReport.orphanLedgers) {
+    pushIssue('error', o.scope, o.lotId, o.reason);
+  }
+  for (const inv of ledgerReport.invalidMovements) {
+    pushIssue('error', inv.collection, inv.docPath, inv.reason);
+  }
+  for (const cv of ledgerReport.costingViolations) {
+    pushIssue('error', 'costing', cv.docPath, cv.reason);
+  }
+
+  const reconciliationRows = [
+    ...rawStock.map((row) => {
+      const lotLogs = rawLog.filter(
+        (l) =>
+          (l.lotId || makeRawLotId(l.itemCode, l.grnNumber || l.sourceGrn || l.referenceDoc || l.batch, l.bin)) ===
+          row.id
       );
-    }
-    const entry = rawMap.get(key) || {
-      scope: 'RAW',
-      itemCode: log.itemCode,
-      batchOrLot: log.batch || '—',
-      bin: log.bin || '—',
-      stockQty: 0,
-      ledgerSum: 0,
-    };
-    entry.ledgerSum += Number(log.qtyChange || 0);
-    rawMap.set(key, entry);
-  }
-
-  const fgMap = new Map();
-  for (const row of fgStock) {
-    const key = makeKey(row.itemCode, row.lot, row.bin);
-    const entry = fgMap.get(key) || {
-      scope: 'FG',
-      itemCode: row.itemCode,
-      batchOrLot: row.lot || '—',
-      bin: row.bin || '—',
-      stockQty: 0,
-      ledgerSum: 0,
-    };
-    entry.stockQty += Number(row.qty || 0);
-    fgMap.set(key, entry);
-  }
-  for (const log of fgLog) {
-    const key = makeKey(log.itemCode, log.lot, log.bin);
-    if (!fgStockKeys.has(key)) {
-      pushIssue(
-        'error',
-        'fgLog',
-        `fgLog/${log.id}`,
-        `Ledger entry references lot/bin "${log.itemCode} / ${log.lot} / ${log.bin}" that does not exist in fgStock.`
+      const ledgerSum = lotLogs.reduce(
+        (s, l) =>
+          s +
+          (l.direction === 'IN' || Number(l.qtyChange) > 0
+            ? Math.abs(Number(l.qty ?? l.qtyChange ?? 0))
+            : -Math.abs(Number(l.qty ?? l.qtyChange ?? 0))),
+        0
       );
-    }
-    const entry = fgMap.get(key) || {
-      scope: 'FG',
-      itemCode: log.itemCode,
-      batchOrLot: log.lot || '—',
-      bin: log.bin || '—',
-      stockQty: 0,
-      ledgerSum: 0,
-    };
-    entry.ledgerSum += Number(log.qtyChange || 0);
-    fgMap.set(key, entry);
-  }
-
-  const reconciliationRows = [...rawMap.values(), ...fgMap.values()].map((r) => ({
-    ...r,
-    diff: Number((r.stockQty - r.ledgerSum).toFixed(4)),
-  }));
-
-  for (const rec of reconciliationRows) {
-    if (rec.diff !== 0) {
-      pushIssue(
-        'error',
-        rec.scope === 'RAW' ? 'rawStock/rawLog' : 'fgStock/fgLog',
-        `${rec.scope}: ${rec.itemCode} (${rec.batchOrLot}/${rec.bin})`,
-        `Live balance (${rec.stockQty}) differs from ledger sum (${rec.ledgerSum}) by ${rec.diff}.`
+      return {
+        scope: 'RAW',
+        itemCode: row.itemCode,
+        batchOrLot: row.grnNumber || row.batch || '—',
+        bin: row.bin || '—',
+        stockQty: Number(row.qty || 0),
+        ledgerSum: Number(ledgerSum.toFixed(4)),
+        diff: Number((Number(row.qty || 0) - ledgerSum).toFixed(4)),
+      };
+    }),
+    ...fgStock.map((row) => {
+      const lotLogs = fgLog.filter(
+        (l) => (l.lotId || makeFgLotId(l.itemCode, l.lot, l.bin)) === row.id
       );
-    }
-  }
+      const ledgerSum = lotLogs.reduce(
+        (s, l) =>
+          s +
+          (l.direction === 'IN' || Number(l.qtyChange) > 0
+            ? Math.abs(Number(l.qty ?? l.qtyChange ?? 0))
+            : -Math.abs(Number(l.qty ?? l.qtyChange ?? 0))),
+        0
+      );
+      return {
+        scope: 'FG',
+        itemCode: row.itemCode,
+        batchOrLot: row.lot || '—',
+        bin: row.bin || '—',
+        stockQty: Number(row.qty || 0),
+        ledgerSum: Number(ledgerSum.toFixed(4)),
+        diff: Number((Number(row.qty || 0) - ledgerSum).toFixed(4)),
+      };
+    }),
+  ];
 
   // ---------------------------------------------------------------------------
   // 7. SERIAL COUNT EQUALS QUANTITY & NO DUPLICATE SERIALS (3.5)
@@ -587,7 +609,7 @@ export function evaluateDiagnostics({
     }
   }
 
-  return { reconciliationRows, issues };
+  return { reconciliationRows, issues, ledgerReport };
 }
 
 export async function runFullDiagnostics() {
@@ -614,8 +636,8 @@ export async function runFullDiagnostics() {
     getDocs(collection(db, COLLECTIONS.PURCHASE_ORDERS)),
     getDocs(collection(db, COLLECTIONS.GRN)),
     getDocs(collection(db, COLLECTIONS.IQC)),
-    getDocs(collection(db, COLLECTIONS.REJECTIONS)),
-    getDocs(collection(db, COLLECTIONS.PRODUCTION_ORDERS)),
+    getDocs(collection(db, COLLECTIONS.REJECTED)),
+    getDocs(collection(db, COLLECTIONS.ORDERS)),
     getDocs(collection(db, COLLECTIONS.MR)),
     getDocs(collection(db, COLLECTIONS.MR_ITEMS)),
     getDocs(collection(db, COLLECTIONS.RAW_STOCK)),

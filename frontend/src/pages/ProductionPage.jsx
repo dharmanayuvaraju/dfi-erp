@@ -12,6 +12,8 @@ import {
   listWorkOrders,
   updateWorkOrderStatus,
 } from '../../../backend/services/productionService';
+import { recountWorkOrderFromFgStock } from '../../../backend/services/retestingService';
+import { getSerialRulesConfig } from '../../../backend/services/configService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
@@ -52,6 +54,8 @@ export default function ProductionPage() {
   const [plannedQty, setPlannedQty] = useState('5');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
+  const [allowedSerialsText, setAllowedSerialsText] = useState('');
+  const [requireWoSerialList, setRequireWoSerialList] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -81,6 +85,9 @@ export default function ProductionPage() {
   }, [role]);
 
   useEffect(() => {
+    getSerialRulesConfig()
+      .then((c) => setRequireWoSerialList(Boolean(c.requireWoSerialList)))
+      .catch(() => {});
     const unsubs = [];
     const onErr = (err) => {
       setError(formatFirebaseError(err));
@@ -166,7 +173,7 @@ export default function ProductionPage() {
     setSaving(true);
     try {
       const woNumber = await createWorkOrder(
-        { bom: selectedBom, plannedQty, dueDate, notes },
+        { bom: selectedBom, plannedQty, dueDate, notes, allowedSerials: allowedSerialsText },
         profile
       );
       showToast(
@@ -177,6 +184,7 @@ export default function ProductionPage() {
       setPlannedQty('5');
       setDueDate('');
       setNotes('');
+      setAllowedSerialsText('');
     } catch (err) {
       showToast(formatFirebaseError(err), 'error');
     } finally {
@@ -322,6 +330,17 @@ export default function ProductionPage() {
                   placeholder="e.g., Assembly Line 1 — Batch Q4"
                 />
               </label>
+              <label className="field field-span-full">
+                <span>
+                  Allowed FG Serials List {requireWoSerialList ? '(REQUIRED by Serial Rules)' : '(Optional)'}
+                </span>
+                <input
+                  type="text"
+                  value={allowedSerialsText}
+                  onChange={(e) => setAllowedSerialsText(e.target.value)}
+                  placeholder="Comma-separated serials, e.g., FG-DFI-BP-0101, FG-DFI-BP-0102"
+                />
+              </label>
             </div>
 
             {previewReqs.length > 0 && (
@@ -459,6 +478,7 @@ export default function ProductionPage() {
                 <th className="num">Planned Qty</th>
                 <th className="num">Completed</th>
                 <th>Open MR</th>
+                <th>Raw Status</th>
                 <th>Status</th>
                 <th>Change Status</th>
                 <th className="num">Details</th>
@@ -467,11 +487,11 @@ export default function ProductionPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="table-empty">Loading work orders...</td>
+                  <td colSpan="9" className="table-empty">Loading work orders...</td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="table-empty">No work orders found.</td>
+                  <td colSpan="9" className="table-empty">No work orders found.</td>
                 </tr>
               ) : (
                 filtered.map((wo) => {
@@ -495,6 +515,7 @@ export default function ProductionPage() {
                           '—'
                         )}
                       </td>
+                      <td><span className="badge badge-blue">{wo.rawStatus || 'Not Requested'}</span></td>
                       <td><span className={`badge ${statusBadge(wo.status)}`}>{wo.status}</span></td>
                       <td>
                         {canManage ? (
@@ -513,13 +534,32 @@ export default function ProductionPage() {
                         )}
                       </td>
                       <td className="num nowrap">
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-xs"
-                          onClick={() => setSelectedWo(wo)}
-                        >
-                          <Icon name="eye" size={13} /> BOM
-                        </button>
+                        <div className="row-actions">
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-xs"
+                              title="Recount completed qty from FG stock & reopen if short"
+                              onClick={async () => {
+                                try {
+                                  const res = await recountWorkOrderFromFgStock(wo.id, profile);
+                                  showToast(`Recounted ${res.woNumber}: ${res.completedQty}/${wo.plannedQty} (${res.status})`, 'success');
+                                } catch (err) {
+                                  showToast(formatFirebaseError(err), 'error');
+                                }
+                              }}
+                            >
+                              Recount
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs"
+                            onClick={() => setSelectedWo(wo)}
+                          >
+                            <Icon name="eye" size={13} /> BOM
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

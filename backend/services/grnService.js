@@ -19,6 +19,9 @@ import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { normalizePoRecord } from './poService';
+import { computeGrnCostSummary } from './costingService';
+import { getCostingConfig } from './configService';
+import { normalizeGrnStatus } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
 export function normalizeGrnRecord(grn) {
@@ -43,7 +46,17 @@ export function normalizeGrnRecord(grn) {
     : [];
 
   const totalReceivedQty = items.reduce((s, l) => s + l.receivedQty, 0);
-  return { ...grn, items, totalReceivedQty };
+  const status = normalizeGrnStatus(grn.status, { ...grn, items });
+  return {
+    ...grn,
+    status,
+    unitCost: Number(grn.unitCost ?? 0),
+    cost: Number(grn.cost ?? 0),
+    costBreakdown: grn.costBreakdown || { material: 0, charges: 0, gst: 0, freight: 0 },
+    costHistory: Array.isArray(grn.costHistory) ? grn.costHistory : [],
+    items,
+    totalReceivedQty,
+  };
 }
 
 export async function listGrns() {
@@ -54,7 +67,16 @@ export async function listGrns() {
 }
 
 export async function createGrn(
-  { poId, invoiceNumber, invoiceDate = '', receivedLines, notes = '' },
+  {
+    poId,
+    invoiceNumber,
+    invoiceDate = '',
+    receivedLines,
+    notes = '',
+    charges = 0,
+    gst = 0,
+    freight = 0,
+  },
   currentUser
 ) {
   const invNo = String(invoiceNumber || '').trim();
@@ -77,6 +99,7 @@ export async function createGrn(
     throw new Error('Enter a received quantity greater than 0 for at least one item.');
   }
 
+  const costingCfg = await getCostingConfig();
   const now = serverTimestamp();
 
   const result = await runTransaction(db, async (tx) => {
@@ -90,10 +113,11 @@ export async function createGrn(
     }
 
     const po = normalizePoRecord({ id: poSnap.id, ...poSnap.data() });
-    if (po.status === 'Cancelled' || po.status === 'Completed') {
+    if (['Cancelled', 'Received', 'Short-closed'].includes(po.status)) {
       throw new Error(`Cannot receive against ${po.poNumber} because status is "${po.status}".`);
     }
 
+    let materialValue = 0;
     const grnItems = [];
     const updatedPoItems = po.items.map((line) => {
       const receiveQty = Number(qtyByItem[line.itemCode] || 0);
@@ -106,6 +130,7 @@ export async function createGrn(
       }
 
       if (receiveQty > 0) {
+        materialValue += receiveQty * Number(line.rate || 0);
         grnItems.push({
           itemCode: line.itemCode,
           description: line.description,
@@ -115,6 +140,7 @@ export async function createGrn(
           acceptedQty: 0,
           rejectedQty: 0,
           iqcStatus: 'Pending IQC',
+          unitCost: Number(line.rate || 0),
         });
       }
 
@@ -130,8 +156,23 @@ export async function createGrn(
 
     const totalReceivedOnPo = updatedPoItems.reduce((s, l) => s + l.receivedQty, 0);
     const totalOrderedOnPo = updatedPoItems.reduce((s, l) => s + l.orderedQty, 0);
-    const nextPoStatus = totalReceivedOnPo >= totalOrderedOnPo ? 'Completed' : 'Partially Received';
+    const nextPoStatus = totalReceivedOnPo >= totalOrderedOnPo ? 'Received' : 'Partly received';
     const totalReceivedThisGrn = grnItems.reduce((s, l) => s + l.receivedQty, 0);
+
+    const costSummary = computeGrnCostSummary({
+      material: materialValue,
+      charges,
+      gst,
+      freight,
+      totalUnits: totalReceivedThisGrn,
+      gstMode: costingCfg.gstMode,
+    });
+
+    const grnItemsWithUnitCost = grnItems.map((it) => ({
+      ...it,
+      unitCost: costSummary.unitCost || it.unitCost,
+      lineCost: Math.round(it.receivedQty * (costSummary.unitCost || it.unitCost) * 100) / 100,
+    }));
 
     // 2. Writes (Note: rawStock and rawLog are intentionally NOT touched!)
     counter.commit(now);
@@ -145,8 +186,12 @@ export async function createGrn(
       supplierName: po.supplierName,
       invoiceNumber: invNo,
       invoiceDate: invoiceDate || null,
-      items: grnItems,
+      items: grnItemsWithUnitCost,
       totalReceivedQty: totalReceivedThisGrn,
+      unitCost: costSummary.unitCost,
+      cost: costSummary.cost,
+      costBreakdown: costSummary.costBreakdown,
+      costHistory: [],
       notes: String(notes || '').trim(),
       iqcStatus: 'Pending IQC',
       status: 'Pending IQC',

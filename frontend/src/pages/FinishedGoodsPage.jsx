@@ -4,12 +4,18 @@ import { COLLECTIONS } from '../../../firebase/collections';
 import { subscribeQuery } from '../../../firebase/realtime';
 import { listWorkOrders } from '../../../backend/services/productionService';
 import { inwardFinishedGoods, listFgLog, listFgStock } from '../../../backend/services/fgService';
+import { getSerialRulesConfig } from '../../../backend/services/configService';
+import { listGrns } from '../../../backend/services/grnService';
+import { listRawLog } from '../../../backend/services/inventoryService';
+import { computeFgLotValue } from '../../../backend/services/costingService';
+import { canUserCost } from '../../../backend/services/accessControlService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import {
+  formatInr,
   formatShortTime,
   formatUpdatedClock,
   formatWorkOrderLabel,
@@ -22,11 +28,17 @@ export default function FinishedGoodsPage() {
   const canInward = canRoleAccess(role, ['production', 'stores']);
   const canViewLog = canRoleAccess(role, ['production', 'stores', 'dispatch', 'accounts']);
   const canViewWo = canRoleAccess(role, ['production', 'stores', 'quality', 'dispatch', 'accounts']);
+  const showCost = canUserCost(profile);
 
   const [tab, setTab] = useState('stock');
   const [fgStock, setFgStock] = useState([]);
   const [fgLog, setFgLog] = useState([]);
   const [workOrders, setWorkOrders] = useState([]);
+  const [allWosMap, setAllWosMap] = useState(new Map());
+  const [grnMap, setGrnMap] = useState(new Map());
+  const [rawLogs, setRawLogs] = useState([]);
+  const [serialRules, setSerialRules] = useState({ requireWoSerialList: false });
+  const [manualSerials, setManualSerials] = useState('');
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState('');
   const [error, setError] = useState('');
@@ -42,13 +54,20 @@ export default function FinishedGoodsPage() {
     setLoading(true);
     setError('');
     try {
-      const [stockRows, logRows, woRows] = await Promise.all([
+      const [stockRows, logRows, woRows, grnRows, rawLogRows, sRules] = await Promise.all([
         listFgStock(),
         canViewLog ? listFgLog(100) : Promise.resolve([]),
         canViewWo ? listWorkOrders() : Promise.resolve([]),
+        listGrns(),
+        listRawLog(250),
+        getSerialRulesConfig(),
       ]);
       setFgStock(stockRows);
       setFgLog(logRows);
+      setAllWosMap(new Map(woRows.map((w) => [w.woNumber || w.id, w])));
+      setGrnMap(new Map(grnRows.map((g) => [g.id, g])));
+      setRawLogs(rawLogRows);
+      setSerialRules(sRules);
       setWorkOrders(
         woRows.filter(
           (w) =>
@@ -100,11 +119,15 @@ export default function FinishedGoodsPage() {
     }
 
     if (canViewWo) {
+      getSerialRulesConfig().then(setSerialRules).catch(() => {});
+      listGrns().then((gs) => setGrnMap(new Map(gs.map((g) => [g.id, g])))).catch(() => {});
+      listRawLog(250).then(setRawLogs).catch(() => {});
       unsubs.push(
         subscribeQuery(
           COLLECTIONS.PRODUCTION_ORDERS,
           [orderBy('createdAt', 'desc')],
           (rows) => {
+            setAllWosMap(new Map(rows.map((w) => [w.woNumber || w.id, w])));
             setWorkOrders(
               sortDocsByNumberDesc(
                 rows.filter(
@@ -156,7 +179,10 @@ export default function FinishedGoodsPage() {
     }
     setSaving(true);
     try {
-      const res = await inwardFinishedGoods({ woId, qty, lot, bin, notes }, profile);
+      const res = await inwardFinishedGoods(
+        { woId, qty, lot, bin, notes, manualSerials },
+        profile
+      );
       showToast(
         `Inwarded ${res.numQty} × ${res.itemCode}. Serials: ${res.serialNumbers[0]}${
           res.serialNumbers.length > 1
@@ -247,29 +273,35 @@ export default function FinishedGoodsPage() {
                   <th>Lot</th>
                   <th>Bin</th>
                   <th className="num">Available Qty</th>
+                  {showCost && <th className="num">Build Cost (₹)</th>}
+                  {showCost && <th className="num">Lot Value (₹)</th>}
                   <th>Serial Numbers</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan="6" className="table-empty">Loading finished goods...</td>
+                    <td colSpan={showCost ? 8 : 6} className="table-empty">Loading finished goods...</td>
                   </tr>
                 ) : fgStock.length === 0 ? (
                   <tr>
-                    <td colSpan="6" className="table-empty">No finished goods in stock yet.</td>
+                    <td colSpan={showCost ? 8 : 6} className="table-empty">No finished goods in stock yet.</td>
                   </tr>
                 ) : (
-                  fgStock.map((row) => (
-                    <tr key={row.id}>
-                      <td><code className="code-pill">{row.itemCode}</code></td>
-                      <td className="font-semibold">{row.description}</td>
-                      <td><code className="code-pill">{row.lot}</code></td>
-                      <td><code className="code-pill">{row.bin}</code></td>
-                      <td className="num">
-                        <strong>{row.qty}</strong> <span className="muted small">{row.uom || 'SET'}</span>
-                      </td>
-                      <td>
+                  fgStock.map((row) => {
+                    const val = computeFgLotValue(row, allWosMap, rawLogs, grnMap);
+                    return (
+                      <tr key={row.id}>
+                        <td><code className="code-pill">{row.itemCode}</code></td>
+                        <td className="font-semibold">{row.description}</td>
+                        <td><code className="code-pill">{row.lot}</code></td>
+                        <td><code className="code-pill">{row.bin}</code></td>
+                        <td className="num">
+                          <strong>{row.qty}</strong> <span className="muted small">{row.uom || 'SET'}</span>
+                        </td>
+                        {showCost && <td className="num">{formatInr(val.unitCost)}</td>}
+                        {showCost && <td className="num">{formatInr(val.totalValue)}</td>}
+                        <td>
                         {Array.isArray(row.serialNumbers) && row.serialNumbers.length > 0 ? (
                           <div className="chip-list">
                             {row.serialNumbers.slice(0, 6).map((sn) => (
@@ -286,7 +318,8 @@ export default function FinishedGoodsPage() {
                         )}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -378,6 +411,20 @@ export default function FinishedGoodsPage() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Final QA passed"
+                />
+              </label>
+              <label className="field field-span-full">
+                <span>
+                  Manual / Scanned Serials{' '}
+                  {serialRules.requireWoSerialList
+                    ? '(WO Serial List Required — auto-picks from WO list if blank)'
+                    : '(Optional — leave blank to auto-generate unique FG serials)'}
+                </span>
+                <input
+                  type="text"
+                  value={manualSerials}
+                  onChange={(e) => setManualSerials(e.target.value)}
+                  placeholder="Comma-separated serials (uniqueness forever checked against fgLog)"
                 />
               </label>
               <div className="form-actions field-span-full">

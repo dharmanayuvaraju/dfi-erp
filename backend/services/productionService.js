@@ -12,14 +12,19 @@ import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { calculateBomRequirements } from './bomService';
+import { ORDER_STATUSES } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
-export const WO_STATUSES = ['WIP', 'Hold', 'Completed', 'Cancelled'];
+export const WO_STATUSES = ORDER_STATUSES;
 
 export async function listWorkOrders() {
-  const q = query(collection(db, COLLECTIONS.PRODUCTION_ORDERS), orderBy('createdAt', 'desc'));
+  const q = query(collection(db, COLLECTIONS.ORDERS), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({
+    id: d.id,
+    ...d.data(),
+    rawStatus: d.data().rawStatus || 'Not Requested',
+  }));
   return sortDocsByNumberDesc(rows, 'woNumber');
 }
 
@@ -44,7 +49,7 @@ export async function getPendingMrLinesForWo(woNumber) {
 }
 
 export async function createWorkOrder(
-  { bom, plannedQty, dueDate = '', notes = '' },
+  { bom, plannedQty, dueDate = '', notes = '', allowedSerials = [] },
   currentUser
 ) {
   const qty = Number(plannedQty);
@@ -55,14 +60,21 @@ export async function createWorkOrder(
     throw new Error('Production quantity must be greater than 0.');
   }
 
+  const cleanAllowedSerials = Array.isArray(allowedSerials)
+    ? allowedSerials.map((s) => String(s).trim()).filter(Boolean)
+    : String(allowedSerials || '')
+        .split(/[\r\n,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
   const requiredMaterials = calculateBomRequirements(bom, qty);
   const now = serverTimestamp();
 
   const woNumber = await runTransaction(db, async (tx) => {
-    const counter = await reserveNextDocNumber(tx, 'WO', COLLECTIONS.PRODUCTION_ORDERS);
+    const counter = await reserveNextDocNumber(tx, 'WO', COLLECTIONS.ORDERS);
     counter.commit(now);
 
-    tx.set(counter.docRef || doc(db, COLLECTIONS.PRODUCTION_ORDERS, counter.docNumber), {
+    tx.set(counter.docRef || doc(db, COLLECTIONS.ORDERS, counter.docNumber), {
       woNumber: counter.docNumber,
       bomId: bom.id,
       finishedProductCode: bom.finishedProductCode,
@@ -71,9 +83,11 @@ export async function createWorkOrder(
       completedQty: 0,
       fgInwardedQty: 0,
       requiredMaterials,
+      allowedSerials: cleanAllowedSerials,
       dueDate: dueDate || null,
       notes: String(notes || '').trim(),
       status: 'WIP',
+      rawStatus: 'Not Requested',
       createdBy: currentUser.email,
       createdAt: now,
       updatedAt: now,
@@ -84,9 +98,9 @@ export async function createWorkOrder(
 
   await logAuditEvent({
     action: 'WO_CREATED',
-    module: 'production',
+    module: 'orders',
     performedBy: currentUser,
-    docRef: `productionOrders/${woNumber}`,
+    docRef: `orders/${woNumber}`,
     newStatus: 'WIP',
     details: `Created ${woNumber} to build ${qty} × ${bom.finishedProductCode} (${bom.finishedProductName}).`,
   });

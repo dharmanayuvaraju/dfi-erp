@@ -11,6 +11,7 @@ export default function Layout({ activePage, activeTitle, onSelectPage, profile,
       <Sidebar
         activePage={activePage}
         onSelect={onSelectPage}
+        profile={profile}
         role={profile?.role}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}

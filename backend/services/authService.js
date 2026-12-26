@@ -8,6 +8,7 @@ import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firest
 import { auth, db, APP_CONFIG } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD, ROLES } from '../../frontend/src/constants/roles';
+import { buildUserPermissionFields } from './accessControlService';
 import { logAuditEvent } from './auditService';
 
 /**
@@ -61,13 +62,16 @@ async function ensureUserProfile(firebaseUser, fallbackMeta = {}) {
     role = 'production';
   }
   const roleInfo = ROLES[role] || ROLES.production;
-  const profile = {
+  const permissionFields = buildUserPermissionFields({
+    role,
+    username: (firebaseUser.email || '').split('@')[0],
     email: firebaseUser.email,
     displayName:
       fallbackMeta.displayName || demoMatch?.displayName || firebaseUser.displayName || roleInfo.label,
-    role,
     department: fallbackMeta.department || demoMatch?.department || roleInfo.department,
-    active: true,
+  });
+  const profile = {
+    ...permissionFields,
     isDemoUser: true,
     createdAt: serverTimestamp(),
     lastLoginAt: serverTimestamp(),

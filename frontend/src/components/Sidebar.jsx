@@ -1,5 +1,5 @@
 import { NAV_GROUPS } from '../constants/navigation';
-import { canRoleAccess, ROLES } from '../constants/roles';
+import { canProfileAccessModule, ROLES } from '../constants/roles';
 import { APP_CONFIG } from '../../../firebase/config';
 import DreamflyLogo from './DreamflyLogo';
 import Icon from './Icon';
@@ -12,7 +12,7 @@ const STAGE_META = {
   'Insights & Training': { tag: 'Stage 4', color: '#f59e0b' },
 };
 
-export default function Sidebar({ activePage, onSelect, role, open, onClose, onLogout }) {
+export default function Sidebar({ activePage, onSelect, profile, role, open, onClose, onLogout }) {
   const roleInfo = ROLES[role];
 
   return (
@@ -37,7 +37,7 @@ export default function Sidebar({ activePage, onSelect, role, open, onClose, onL
         <nav className="sidebar-nav" aria-label="ERP Modules">
           {NAV_GROUPS.map((group, groupIdx) => {
             const visibleItems = group.items.filter((item) =>
-              canRoleAccess(role, item.allowedRoles)
+              canProfileAccessModule(profile || { role }, item)
             );
             if (visibleItems.length === 0) return null;
             const meta = STAGE_META[group.label] || { tag: `S${groupIdx}`, color: '#818cf8' };

@@ -12,6 +12,7 @@ import {
   rejectMaterialReturn,
   updateRejectionDisposition,
 } from '../../../backend/services/rejectionService';
+import { outwardFromRejected } from '../../../backend/services/returnsService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
@@ -328,13 +329,13 @@ export default function RejectionsPage() {
                 <thead>
                   <tr>
                     <th>Ref No.</th>
-                    <th>Source</th>
+                    <th>Source / Location</th>
                     <th>SKU</th>
-                    <th className="num">Qty</th>
+                    <th className="num">Qty / Active Bal</th>
                     <th>Reason</th>
-                    <th>Linked Doc</th>
+                    <th>Segments Outward</th>
                     <th>Status</th>
-                    {canLogRejection && <th className="num">Disposition</th>}
+                    {canLogRejection && <th className="num">Disposition / Outward</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -349,25 +350,54 @@ export default function RejectionsPage() {
                       </td>
                     </tr>
                   ) : (
-                    rejectionRows.map((r) => (
+                    rejectionRows.map((r) => {
+                      const activeBal = Number(r.activeBalance ?? r.qty ?? 0);
+                      const segs = Array.isArray(r.outwardSegments) ? r.outwardSegments : [];
+                      return (
                       <tr key={r.id}>
                         <td><code className="code-pill">{r.rejectionNumber || r.id}</code></td>
-                        <td><span className="badge badge-slate">{r.sourceType}</span></td>
+                        <td>
+                          <span className="badge badge-slate">{r.sourceType || r.location}</span>
+                          <div className="muted small">{r.reference || r.iqcNumber || r.grnNumber || '—'}</div>
+                        </td>
                         <td><code className="code-pill">{r.itemCode}</code></td>
-                        <td className="num">{r.qty} {r.uom}</td>
+                        <td className="num">
+                          <strong>{activeBal}</strong> / {r.qty} {r.uom}
+                        </td>
                         <td>{r.reason}</td>
-                        <td className="small">{r.iqcNumber || r.grnNumber || r.referenceDoc || '—'}</td>
+                        <td className="small">
+                          {segs.length === 0
+                            ? '0 segments'
+                            : segs.map((s) => `${s.qty} → ${s.recipient}`).join('; ')}
+                        </td>
                         <td><span className={`badge ${statusBadge(r.status)}`}>{r.status}</span></td>
                         {canLogRejection && (
                           <td className="num nowrap">
-                            {r.status === 'Open' ? (
+                            {activeBal > 0 ? (
                               <div className="row-actions">
                                 <button
                                   type="button"
-                                  className="btn btn-outline btn-xs"
-                                  onClick={() => handleDisposition(r, 'Returned to Vendor')}
+                                  className="btn btn-primary btn-xs"
+                                  onClick={async () => {
+                                    const qStr = window.prompt(
+                                      `Outward from rejected activeBalance (max ${activeBal}):`,
+                                      String(activeBal)
+                                    );
+                                    if (!qStr) return;
+                                    const who = window.prompt('Who took it (recipient/scrap vendor)?', 'Supplier Return');
+                                    if (!who) return;
+                                    try {
+                                      await outwardFromRejected(
+                                        { rejId: r.id, qty: Number(qStr), recipient: who },
+                                        profile
+                                      );
+                                      showToast(`Recorded outward segment for ${r.id} (row retained).`, 'success');
+                                    } catch (err) {
+                                      showToast(formatFirebaseError(err), 'error');
+                                    }
+                                  }}
                                 >
-                                  Return Vendor
+                                  Outward Segment
                                 </button>
                                 <button
                                   type="button"
@@ -378,12 +408,13 @@ export default function RejectionsPage() {
                                 </button>
                               </div>
                             ) : (
-                              <span className="muted small">Closed</span>
+                              <span className="muted small">Bal 0 (Closed)</span>
                             )}
                           </td>
                         )}
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>

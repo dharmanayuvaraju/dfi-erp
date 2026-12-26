@@ -1,16 +1,17 @@
 rules_version = '2';
 
 // =============================================================================
-// Manufacturing ERP Training Simulator — Firestore Security Rules
+// Manufacturing ERP Training Simulator — Firestore Security Rules (Rounds 1–6)
 // =============================================================================
-// Key Protections:
-// - Self-registration CANNOT create role == 'admin'. Only an existing active
-//   admin document can assign or modify the admin role.
-// - Users can NEVER change their own `role` or `active` fields.
-// - `accounts` is strictly READ-ONLY across all business collections.
-// - Non-admin stock ledgers (rawLog, fgLog) are APPEND-ONLY; only Admin can
-//   update/delete during audited DATA_REPAIR or full DEMO_DATA_RESET.
-// - `auditLogs` is permanently APPEND-ONLY (updates & deletes always denied).
+// Server-side enforcement:
+// - Any signed-in user may read business documents & profiles.
+// - Every write requires the user's account to be active AND hold the required
+//   mode (`users/{uid}.allowedModes`) or role (`admin`).
+// - Role (`role`, `allowedModes`, `allowedReports`, `canCost`, `stockCsv`,
+//   `attentionCards`, `accessV2`, `active`) can ONLY be written by an admin.
+// - `users`, `config`, and `bulkImports` writes are ADMIN-only.
+// - `rawLog` update/delete are ADMIN-only (create requires operational mode).
+// - `rawLogAudit` & `auditLogs` are strictly APPEND-ONLY (no updates/deletes).
 // =============================================================================
 
 service cloud.firestore {
@@ -44,12 +45,13 @@ service cloud.firestore {
       return isActiveUser() && getUserRole() == 'admin';
     }
 
-    function hasRole(roles) {
-      return isActiveUser() && (getUserRole() == 'admin' || getUserRole() in roles);
-    }
-
     function isNonAdminRole(role) {
       return role in [
+        'manager',
+        'operator',
+        'inventory',
+        'requester',
+        'user',
         'purchase',
         'stores',
         'quality',
@@ -63,11 +65,41 @@ service cloud.firestore {
       return role == 'admin' || isNonAdminRole(role);
     }
 
+    function hasRole(roles) {
+      return isActiveUser() && (getUserRole() == 'admin' || getUserRole() in roles);
+    }
+
+    function hasMode(mode) {
+      return isAdmin() || (
+        isActiveUser()
+        && ('allowedModes' in getUserData())
+        && (getUserData().allowedModes is list)
+        && (mode in getUserData().allowedModes)
+      );
+    }
+
+    function hasAnyMode(modes) {
+      return isAdmin() || (
+        isActiveUser()
+        && ('allowedModes' in getUserData())
+        && (getUserData().allowedModes is list)
+        && getUserData().allowedModes.hasAny(modes)
+      );
+    }
+
+    function canCost() {
+      return isAdmin() || (
+        isActiveUser()
+        && ('canCost' in getUserData())
+        && getUserData().canCost == true
+      );
+    }
+
     // -------------------------------------------------------------------------
-    // Users & Roles
+    // Users & Roles (Round 6.5: writes Admin-only; self only lastLoginAt/displayName)
     // -------------------------------------------------------------------------
     match /users/{userId} {
-      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow read: if isSignedIn();
 
       allow create: if (
         isAdmin()
@@ -80,6 +112,7 @@ service cloud.firestore {
         && isNonAdminRole(request.resource.data.role)
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.active == true
+        && (!('canCost' in request.resource.data) || request.resource.data.canCost == false)
       );
 
       allow update: if (
@@ -90,24 +123,33 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.resource.data.role == resource.data.role
         && request.resource.data.active == resource.data.active
+        && request.resource.data.get('canCost', false) == resource.data.get('canCost', false)
+        && request.resource.data.get('allowedModes', []) == resource.data.get('allowedModes', [])
+        && request.resource.data.get('allowedReports', null) == resource.data.get('allowedReports', null)
+        && request.resource.data.get('stockCsv', true) == resource.data.get('stockCsv', true)
       );
 
       allow delete: if false;
     }
 
     // -------------------------------------------------------------------------
-    // Metadata (seedVersion marker)
+    // System Config & Legacy Meta (Round 6.5: Admin write only)
     // -------------------------------------------------------------------------
+    match /config/{docId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
     match /meta/{docId} {
-      allow read: if isActiveUser();
+      allow read: if isSignedIn();
       allow create, update, delete: if isAdmin();
     }
 
     // -------------------------------------------------------------------------
-    // Audit Logs (Append-only — never edit or delete!)
+    // Audit Logs & Raw Log Audit (Strictly Append-Only)
     // -------------------------------------------------------------------------
     match /auditLogs/{logId} {
-      allow read: if isActiveUser();
+      allow read: if isSignedIn();
       allow create: if isSignedIn()
         && request.resource.data.performedBy.uid == request.auth.uid
         && request.resource.data.action is string
@@ -115,35 +157,71 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // -------------------------------------------------------------------------
-    // Sequential Document Counters (accounts is read-only)
-    // -------------------------------------------------------------------------
-    match /counters/{counterId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['purchase', 'stores', 'quality', 'production', 'dispatch'])
-        && request.resource.data.current is int
-        && request.resource.data.current >= 0;
-      allow delete: if false;
+    match /rawLogAudit/{auditId} {
+      allow read: if isSignedIn();
+      allow create: if isAdmin();
+      allow update, delete: if false;
     }
 
     // -------------------------------------------------------------------------
-    // Master Data
+    // Bulk Imports (Round 6.5: Admin write only)
     // -------------------------------------------------------------------------
+    match /bulkImports/{batchId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Sequential / Period Document Counters
+    // -------------------------------------------------------------------------
+    match /counters/{counterId} {
+      allow read: if isSignedIn();
+      allow create, update: if isActiveUser()
+        && hasAnyMode([
+          'Procurement', 'PO-GRN Update', 'GRN', 'IQC', 'Raw Material',
+          'Stock', 'Finished Goods', 'Sales Dispatch', 'GDN', 'GDN Returns',
+          'Material Request', 'MR Work Order', 'MR Fulfilment', 'Order Returns',
+          'Approvals', 'Returnables', 'Rejections', 'Admin'
+        ])
+        && request.resource.data.current is int
+        && request.resource.data.current >= 0;
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Masters: SKU Settings, Items, Suppliers, Customers, BOMs
+    // -------------------------------------------------------------------------
+    match /erpSkuSettings/{skuId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['SKU', 'SKU Edit', 'BOM Viewer', 'FG Retesting', 'Admin', 'Procurement']);
+      allow delete: if isAdmin();
+    }
+
     match /items/{itemId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['purchase', 'stores']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['SKU', 'SKU Edit', 'Procurement', 'Raw Material', 'Admin'])
+        || hasRole(['purchase', 'stores']);
       allow delete: if isAdmin();
     }
 
     match /suppliers/{supplierId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['purchase']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Procurement', 'PO-GRN Update', 'Admin'])
+        || hasRole(['purchase']);
+      allow delete: if isAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Sales Dispatch', 'GDN', 'GDN Returns', 'Order Allocation', 'Admin'])
+        || hasRole(['dispatch']);
       allow delete: if isAdmin();
     }
 
     match /boms/{bomId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['production']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['BOM Viewer', 'MR Work Order', 'SKU Edit', 'Admin'])
+        || hasRole(['production']);
       allow delete: if isAdmin();
     }
 
@@ -151,20 +229,24 @@ service cloud.firestore {
     // Procurement, GRN & IQC
     // -------------------------------------------------------------------------
     match /purchaseOrders/{poId} {
-      allow read: if hasRole(['purchase', 'stores', 'quality', 'accounts']);
-      allow create, update: if hasRole(['purchase', 'stores']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Procurement', 'PO-GRN Update', 'GRN', 'Inward Pipeline', 'Admin'])
+        || (hasMode('Procurement') && canCost())
+        || hasRole(['purchase', 'stores']);
       allow delete: if isAdmin();
     }
 
     match /grn/{grnId} {
-      allow read: if hasRole(['purchase', 'stores', 'quality', 'accounts']);
-      allow create, update: if hasRole(['stores', 'quality']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['GRN', 'PO-GRN Update', 'IQC', 'Raw Material', 'Inward Pipeline', 'Admin'])
+        || hasRole(['stores', 'quality', 'purchase']);
       allow delete: if isAdmin();
     }
 
     match /iqc/{iqcId} {
-      allow read: if hasRole(['quality', 'stores', 'purchase', 'accounts']);
-      allow create, update: if hasRole(['quality', 'stores']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['IQC', 'Raw Material', 'Inward Pipeline', 'Rejections', 'Admin'])
+        || hasRole(['quality', 'stores']);
       allow delete: if isAdmin();
     }
 
@@ -172,72 +254,144 @@ service cloud.firestore {
     // Raw Material Stock & Ledger
     // -------------------------------------------------------------------------
     match /rawStock/{stockId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['stores'])
-        && request.resource.data.qty >= 0;
+      allow read: if isSignedIn();
+      allow create, update: if (
+        hasAnyMode([
+          'Raw Material', 'Stock', 'Master Stock', 'MR Fulfilment',
+          'Material Request', 'Order Returns', 'Approvals', 'Returnables',
+          'Rejections', 'Admin'
+        ]) || hasRole(['stores', 'production'])
+      ) && request.resource.data.qty >= 0;
       allow delete: if isAdmin();
     }
 
     match /rawLog/{logId} {
-      allow read: if hasRole(['stores', 'quality', 'production', 'accounts', 'purchase']);
-      allow create: if hasRole(['stores']);
-      // Non-admin ledger stays append-only; Admin permitted for audited DATA_REPAIR & Reset.
+      allow read: if isSignedIn();
+      allow create: if hasAnyMode([
+        'Raw Material', 'Stock', 'Master Stock', 'MR Fulfilment',
+        'Order Returns', 'Approvals', 'Returnables', 'Rejections', 'Admin'
+      ]) || hasRole(['stores', 'production']);
       allow update, delete: if isAdmin();
     }
 
     // -------------------------------------------------------------------------
-    // Production, Material Requests & Rejections
+    // Production Orders, Material Requests & Returns
     // -------------------------------------------------------------------------
-    match /productionOrders/{woId} {
-      allow read: if hasRole(['production', 'stores', 'quality', 'dispatch', 'accounts']);
-      allow create, update: if hasRole(['production', 'stores']);
+    match /orders/{woId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode([
+        'MR Work Order', 'Order Allocation', 'Material Request',
+        'MR Fulfilment', 'Finished Goods', 'FG Retesting', 'Admin'
+      ]) || hasRole(['production', 'stores', 'dispatch']);
       allow delete: if isAdmin();
     }
 
+    match /productionOrders/{woId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
     match /mr/{mrId} {
-      allow read: if hasRole(['production', 'stores', 'accounts']);
-      allow create, update: if hasRole(['production', 'stores']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode([
+        'Material Request', 'MR Work Order', 'MR Fulfilment',
+        'Order Returns', 'Approvals', 'Sales Dispatch', 'Admin'
+      ]) || hasRole(['production', 'stores', 'dispatch']);
       allow delete: if isAdmin();
     }
 
     match /mrItems/{mrItemId} {
-      allow read: if hasRole(['production', 'stores', 'accounts']);
-      allow create, update: if hasRole(['production', 'stores']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode([
+        'Material Request', 'MR Work Order', 'MR Fulfilment',
+        'Order Returns', 'Approvals', 'Sales Dispatch', 'Admin'
+      ]) || hasRole(['production', 'stores', 'dispatch']);
+      allow delete: if isAdmin();
+    }
+
+    match /orderReturns/{retId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Order Returns', 'Approvals', 'Rejections', 'Raw Material', 'Admin'])
+        || hasRole(['production', 'stores', 'quality']);
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Rejected & Returnable Loans
+    // -------------------------------------------------------------------------
+    match /rejected/{rejectionId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode([
+        'Rejections', 'IQC', 'Order Returns', 'Approvals',
+        'Raw Material', 'Returnables', 'Admin'
+      ]) || hasRole(['quality', 'stores', 'production']);
       allow delete: if isAdmin();
     }
 
     match /rejections/{rejectionId} {
-      allow read: if hasRole(['quality', 'stores', 'purchase', 'production', 'accounts']);
-      allow create, update: if hasRole(['quality', 'stores', 'production']);
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /returnableLoans/{loanId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Returnables', 'Raw Material', 'Finished Goods', 'Approvals', 'Admin'])
+        || hasRole(['stores', 'production', 'dispatch']);
       allow delete: if isAdmin();
     }
 
     // -------------------------------------------------------------------------
-    // Finished Goods & Sales Dispatch / GDN
+    // Finished Goods, Retesting, Sales Dispatch & GDN / GDN Returns
     // -------------------------------------------------------------------------
     match /fgStock/{fgId} {
-      allow read: if isActiveUser();
-      allow create, update: if hasRole(['production', 'stores', 'dispatch'])
-        && request.resource.data.qty >= 0;
+      allow read: if isSignedIn();
+      allow create, update: if (
+        hasAnyMode([
+          'Finished Goods', 'FG Retesting', 'Stock', 'Master Stock',
+          'GDN', 'GDN Returns', 'Sales Dispatch', 'Returnables',
+          'MR Fulfilment', 'Rejections', 'Admin'
+        ]) || hasRole(['production', 'stores', 'dispatch'])
+      ) && request.resource.data.qty >= 0;
       allow delete: if isAdmin();
     }
 
     match /fgLog/{logId} {
-      allow read: if hasRole(['production', 'stores', 'dispatch', 'accounts']);
-      allow create: if hasRole(['production', 'stores', 'dispatch']);
-      // Non-admin ledger stays append-only; Admin permitted for Reset Demo Data.
+      allow read: if isSignedIn();
+      allow create: if hasAnyMode([
+        'Finished Goods', 'FG Retesting', 'Stock', 'Master Stock',
+        'GDN', 'GDN Returns', 'Sales Dispatch', 'Returnables',
+        'MR Fulfilment', 'Rejections', 'Admin'
+      ]) || hasRole(['production', 'stores', 'dispatch']);
       allow update, delete: if isAdmin();
     }
 
+    match /fgRetesting/{serialId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode([
+        'Finished Goods', 'FG Retesting', 'GDN', 'GDN Returns',
+        'Returnables', 'Rejections', 'Admin'
+      ]) || hasRole(['production', 'quality', 'stores', 'dispatch']);
+      allow delete: if isAdmin();
+    }
+
     match /salesDispatch/{dispatchId} {
-      allow read: if hasRole(['dispatch', 'stores', 'production', 'accounts']);
-      allow create, update: if hasRole(['dispatch']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['Sales Dispatch', 'Order Allocation', 'GDN', 'Approvals', 'Admin'])
+        || hasRole(['dispatch', 'production', 'stores']);
       allow delete: if isAdmin();
     }
 
     match /gdn/{gdnId} {
-      allow read: if hasRole(['dispatch', 'stores', 'accounts']);
-      allow create, update: if hasRole(['dispatch']);
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['GDN', 'GDN Returns', 'Sales Dispatch', 'Approvals', 'Admin'])
+        || hasRole(['dispatch', 'stores']);
+      allow delete: if isAdmin();
+    }
+
+    match /gdnReturns/{retId} {
+      allow read: if isSignedIn();
+      allow create, update: if hasAnyMode(['GDN Returns', 'Approvals', 'GDN', 'Finished Goods', 'Admin'])
+        || hasRole(['dispatch', 'stores', 'quality']);
       allow delete: if isAdmin();
     }
 

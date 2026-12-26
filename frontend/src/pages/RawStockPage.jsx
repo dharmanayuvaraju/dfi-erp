@@ -4,12 +4,16 @@ import { COLLECTIONS } from '../../../firebase/collections';
 import { subscribeQuery } from '../../../firebase/realtime';
 import { listIqcs, normalizeIqcRecord } from '../../../backend/services/iqcService';
 import { inwardFromIqc, listRawLog, listRawStock } from '../../../backend/services/inventoryService';
+import { listGrns } from '../../../backend/services/grnService';
+import { computeRawLotValue } from '../../../backend/services/costingService';
+import { rejectFromStock } from '../../../backend/services/returnsService';
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
+import { canUserCost } from '../../../backend/services/accessControlService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
-import { formatShortTime, formatUpdatedClock } from '../utils/formatters';
+import { formatInr, formatShortTime, formatUpdatedClock } from '../utils/formatters';
 import Icon from '../components/Icon';
 
 export default function RawStockPage() {
@@ -18,6 +22,8 @@ export default function RawStockPage() {
   const canInward = canRoleAccess(role, ['stores']);
   const canViewIqc = canRoleAccess(role, ['quality', 'stores', 'purchase', 'accounts']);
   const canViewLog = canRoleAccess(role, ['stores', 'quality', 'production', 'accounts', 'purchase']);
+  const showCost = canUserCost(profile);
+  const [grnMap, setGrnMap] = useState(new Map());
 
   const [tab, setTab] = useState('stock');
   const [stockRows, setStockRows] = useState([]);
@@ -40,12 +46,14 @@ export default function RawStockPage() {
     setLoading(true);
     setError('');
     try {
-      const [stock, iqcs, logs] = await Promise.all([
+      const [stock, iqcs, logs, grns] = await Promise.all([
         listRawStock(),
         canViewIqc ? listIqcs() : Promise.resolve([]),
         canViewLog ? listRawLog(120) : Promise.resolve([]),
+        listGrns(),
       ]);
       setStockRows(stock);
+      setGrnMap(new Map(grns.map((g) => [g.id, g])));
       setPendingIqcs(iqcs.filter((i) => i.inwardStatus === 'Pending Inward' && i.totalAccepted > 0));
       setLedgerRows(logs);
       setLastUpdated(formatUpdatedClock());
@@ -74,6 +82,17 @@ export default function RawStockPage() {
           setLastUpdated(formatUpdatedClock());
         },
         onErr
+      )
+    );
+
+    unsubs.push(
+      subscribeQuery(
+        COLLECTIONS.GRN,
+        [],
+        (rows) => {
+          setGrnMap(new Map(rows.map((g) => [g.id, g])));
+        },
+        () => {}
       )
     );
 
@@ -190,6 +209,25 @@ export default function RawStockPage() {
     );
   });
 
+  async function handleRejectFromStock(lotRow) {
+    const qtyStr = window.prompt(
+      `Reject from Stock (${lotRow.itemCode} in ${lotRow.bin} — max ${lotRow.qty}):`,
+      '1'
+    );
+    if (qtyStr === null) return;
+    const reason = window.prompt('Mandatory rejection reason:', 'Shop floor / storage damage');
+    if (!reason) return;
+    try {
+      const res = await rejectFromStock(
+        { scope: 'raw', lotId: lotRow.id, qty: Number(qtyStr), reason },
+        profile
+      );
+      showToast(`Rejected ${res.qty} ${res.itemCode} into ${res.rejectionNumber}.`, 'success');
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
   const filteredLog = ledgerRows.filter((l) => {
     if (logTypeFilter !== 'All' && l.type !== logTypeFilter) return false;
     if (!searchLog.trim()) return true;
@@ -277,40 +315,61 @@ export default function RawStockPage() {
                 <tr>
                   <th>SKU</th>
                   <th>Description</th>
-                  <th>Batch</th>
+                  <th>GRN / Batch</th>
                   <th>Storage Bin</th>
                   <th className="num">Available Qty</th>
+                  {showCost && <th className="num">Unit Cost (₹)</th>}
+                  {showCost && <th className="num">Lot Value (₹)</th>}
                   <th>Status</th>
+                  {canInward && <th className="num">Action</th>}
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan="6" className="table-empty">Loading raw stock...</td>
+                    <td colSpan={showCost ? 9 : 7} className="table-empty">Loading raw stock...</td>
                   </tr>
                 ) : filteredStock.length === 0 ? (
                   <tr>
-                    <td colSpan="6" className="table-empty">No raw stock batches found.</td>
+                    <td colSpan={showCost ? 9 : 7} className="table-empty">No raw stock batches found.</td>
                   </tr>
                 ) : (
-                  filteredStock.map((row) => (
-                    <tr key={row.id}>
-                      <td><code className="code-pill">{row.itemCode}</code></td>
-                      <td>{row.description || row.itemCode}</td>
-                      <td><code className="code-pill">{row.batch || '—'}</code></td>
-                      <td><code className="code-pill">{row.bin || '—'}</code></td>
-                      <td className="num">
-                        <strong>{row.qty}</strong> <span className="muted small">{row.uom}</span>
-                      </td>
-                      <td>
-                        {Number(row.qty || 0) <= 0 ? (
-                          <span className="badge badge-rose">Empty</span>
-                        ) : (
-                          <span className="badge badge-emerald">Available</span>
+                  filteredStock.map((row) => {
+                    const val = computeRawLotValue(row, grnMap);
+                    return (
+                      <tr key={row.id}>
+                        <td><code className="code-pill">{row.itemCode}</code></td>
+                        <td>{row.description || row.itemCode}</td>
+                        <td><code className="code-pill">{row.grnNumber || row.batch || '—'}</code></td>
+                        <td><code className="code-pill">{row.bin || '—'}</code></td>
+                        <td className="num">
+                          <strong>{row.qty}</strong> <span className="muted small">{row.uom}</span>
+                        </td>
+                        {showCost && <td className="num">{formatInr(val.unitCost)}</td>}
+                        {showCost && <td className="num">{formatInr(val.totalValue)}</td>}
+                        <td>
+                          {Number(row.qty || 0) <= 0 ? (
+                            <span className="badge badge-rose">Empty</span>
+                          ) : (
+                            <span className="badge badge-emerald">Available</span>
+                          )}
+                        </td>
+                        {canInward && (
+                          <td className="num">
+                            {Number(row.qty || 0) > 0 && (
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-xs"
+                                onClick={() => handleRejectFromStock(row)}
+                              >
+                                Reject
+                              </button>
+                            )}
+                          </td>
                         )}
-                      </td>
-                    </tr>
-                  ))
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

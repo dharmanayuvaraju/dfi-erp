@@ -1,12 +1,10 @@
 // =============================================================================
-// Raw Material Inventory & Ledger Service
+// Raw Material Inventory & Ledger Service (Production Aligned)
 // =============================================================================
-// CRITICAL BUSINESS RULES:
-// - Rule #3: Raw Material Inward increases `rawStock` (from IQC accepted qty).
-// - Section 5.2: Atomically updates BOTH `iqc` and linked `grn` (setting
-//   grn.status='Inwarded', grn.stockImpacted=true, grn.items[].iqcStatus='Completed').
-// - Rule #8: Stock can never become negative.
-// - Rule #9 & #10: Every stock movement creates an entry in `rawLog`.
+// - Canonical rawStock document ID: `item~grn~bin` (`makeRawLotId`).
+// - Every inward and direct outward runs via `applyStockMovementInTx` so lot
+//   balance and `rawLog` ALWAYS move together inside one Firestore transaction.
+// - Lot values are NEVER stored on `rawStock`; computed on read from GRN unitCost.
 // =============================================================================
 
 import {
@@ -22,11 +20,12 @@ import {
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { normalizeIqcRecord } from './iqcService';
+import { applyStockMovementInTx, makeRawLotId } from './stockLedgerService';
+import { MOVEMENT_TYPES } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
-export function makeStockDocId(itemCode, batch, bin) {
-  const clean = (v) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9-]+/g, '-');
-  return `RS-${clean(itemCode)}-${clean(batch)}-${clean(bin)}`;
+export function makeStockDocId(itemCode, grnOrBatch, bin) {
+  return makeRawLotId(itemCode, grnOrBatch, bin);
 }
 
 export async function listRawStock() {
@@ -35,7 +34,7 @@ export async function listRawStock() {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-export async function listRawLog(maxRows = 100) {
+export async function listRawLog(maxRows = 150) {
   const q = query(
     collection(db, COLLECTIONS.RAW_LOG),
     orderBy('timestamp', 'desc'),
@@ -47,8 +46,8 @@ export async function listRawLog(maxRows = 100) {
 
 /**
  * Inward all IQC-accepted quantities into Raw Material Stock (`rawStock`),
- * write ledger records into `rawLog`, and update both `iqc` and `grn` in one
- * atomic Firestore transaction.
+ * write RAW_INWARD ledger records into `rawLog`, and update both `iqc` and `grn`
+ * atomically inside one transaction.
  */
 export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentUser) {
   if (!iqcId) throw new Error('Select a Pending Inward IQC record.');
@@ -68,7 +67,6 @@ export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentU
   const now = serverTimestamp();
 
   const result = await runTransaction(db, async (tx) => {
-    // 1. Read IQC document first
     const iqcRef = doc(db, COLLECTIONS.IQC, iqcId);
     const iqcSnap = await tx.get(iqcRef);
     if (!iqcSnap.exists()) {
@@ -85,75 +83,55 @@ export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentU
       throw new Error(`${iqc.iqcNumber} has zero accepted quantity to inward.`);
     }
 
-    // 2. Read ALL target rawStock docs before any writes
+    const grnKey = iqc.grnId || iqc.grnNumber || iqc.id;
+    const grnRef = doc(db, COLLECTIONS.GRN, grnKey);
+    const grnSnap = await tx.get(grnRef);
+    const grnData = grnSnap.exists() ? grnSnap.data() : {};
+
     const stockReads = [];
     for (const line of eligibleLines) {
       const alloc = allocByCode[line.itemCode];
       if (!alloc) {
         throw new Error(`Missing batch/bin allocation for ${line.itemCode}.`);
       }
-      const stockId = makeStockDocId(line.itemCode, alloc.batch, alloc.bin);
+      const stockId = makeRawLotId(line.itemCode, grnKey, alloc.bin);
       const stockRef = doc(db, COLLECTIONS.RAW_STOCK, stockId);
       const stockSnap = await tx.get(stockRef);
       stockReads.push({ line, alloc, stockId, stockRef, stockSnap });
     }
 
-    // Read linked GRN so we can standardize status, stockImpacted, and line iqcStatus
-    let grnRef = null;
-    let grnSnap = null;
-    if (iqc.grnId || iqc.grnNumber) {
-      grnRef = doc(db, COLLECTIONS.GRN, iqc.grnId || iqc.grnNumber);
-      grnSnap = await tx.get(grnRef);
-    }
-
-    // 3. ALL writes
     let totalInwarded = 0;
     const inwardSummary = [];
 
     for (const entry of stockReads) {
-      const { line, alloc, stockRef, stockSnap } = entry;
-      const qtyBefore = stockSnap.exists() ? Number(stockSnap.data().qty || 0) : 0;
-      const qtyAfter = qtyBefore + line.acceptedQty;
+      const { line, alloc, stockId, stockSnap } = entry;
       totalInwarded += line.acceptedQty;
 
-      if (stockSnap.exists()) {
-        tx.update(stockRef, {
-          qty: qtyAfter,
-          updatedAt: now,
-          updatedBy: currentUser.email,
-        });
-      } else {
-        tx.set(stockRef, {
+      await applyStockMovementInTx(tx, {
+        scope: 'raw',
+        lotId: stockId,
+        preReadSnap: stockSnap,
+        lotInitData: {
           itemCode: line.itemCode,
           description: line.description,
+          uom: line.uom,
+          grnNumber: grnKey,
+          sourceGrn: grnKey,
+          sourceIqc: iqc.iqcNumber,
           batch: alloc.batch,
           bin: alloc.bin,
-          qty: qtyAfter,
-          uom: line.uom,
-          sourceIqc: iqc.iqcNumber,
-          sourceGrn: iqc.grnNumber || '',
-          createdAt: now,
-          updatedAt: now,
-          createdBy: currentUser.email,
-        });
-      }
-
-      const logRef = doc(collection(db, COLLECTIONS.RAW_LOG));
-      tx.set(logRef, {
-        itemCode: line.itemCode,
-        description: line.description,
-        batch: alloc.batch,
-        bin: alloc.bin,
-        uom: line.uom,
-        type: 'INWARD',
-        qtyChange: line.acceptedQty,
-        balanceBefore: qtyBefore,
-        balanceAfter: qtyAfter,
-        referenceDoc: iqc.iqcNumber,
-        grnNumber: iqc.grnNumber || '',
-        reason: String(notes || '').trim() || `Raw material inward from ${iqc.iqcNumber}`,
-        performedBy: currentUser.email,
+        },
+        direction: 'IN',
+        movementType: MOVEMENT_TYPES.RAW_INWARD,
+        subType: 'INWARD',
+        qty: line.acceptedQty,
+        location: alloc.bin,
+        referenceDoc: grnKey,
+        grnNumber: grnKey,
+        unitCostSnapshot: Number(grnData.unitCost || 0),
+        performedBy: currentUser,
         timestamp: now,
+        notes: String(notes || '').trim() || `Raw material inward from ${grnKey}`,
       });
 
       inwardSummary.push(`${line.itemCode}: +${line.acceptedQty} ${line.uom} → ${alloc.bin}`);
@@ -168,7 +146,7 @@ export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentU
 
     tx.update(iqcRef, {
       items: updatedIqcItems,
-      status: 'Completed',
+      status: 'Closed',
       iqcStatus: 'Completed',
       inwardStatus: 'Inwarded',
       stockImpacted: true,
@@ -178,17 +156,16 @@ export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentU
       updatedAt: now,
     });
 
-    if (grnRef && grnSnap?.exists()) {
-      const grnData = grnSnap.data();
+    if (grnSnap.exists()) {
       const updatedGrnItems = Array.isArray(grnData.items)
-        ? grnData.items.map((gl) => ({ ...gl, iqcStatus: 'Completed' }))
+        ? grnData.items.map((gl) => ({ ...gl, iqcStatus: 'Inwarded', inwardedQty: gl.acceptedQty ?? gl.receivedQty }))
         : grnData.items;
 
       tx.update(grnRef, {
         items: updatedGrnItems,
         status: 'Inwarded',
-        iqcStatus: 'Completed',
-        iqcNumber: iqc.iqcNumber,
+        iqcStatus: 'Inwarded',
+        iqcNumber: grnKey,
         stockImpacted: true,
         updatedAt: now,
         updatedBy: currentUser.email,
@@ -197,21 +174,69 @@ export async function inwardFromIqc({ iqcId, allocations, notes = '' }, currentU
 
     return {
       iqcNumber: iqc.iqcNumber,
-      grnNumber: iqc.grnNumber || '',
+      grnNumber: grnKey,
       totalInwarded,
       inwardSummary,
     };
   });
 
   await logAuditEvent({
-    action: 'RAW_MATERIAL_INWARD',
-    module: 'raw-stock',
+    action: 'RAW_INWARD',
+    module: 'rawStock',
     performedBy: currentUser,
-    docRef: `iqc/${result.iqcNumber}`,
+    docRef: `grn/${result.grnNumber}`,
     previousStatus: 'Pending Inward',
     newStatus: 'Inwarded',
-    details: `Inwarded ${result.totalInwarded} units into rawStock (${result.inwardSummary.join('; ')}). Updated linked GRN & rawLog.`,
+    details: `Inwarded ${result.totalInwarded} accepted units (${result.inwardSummary.join('; ')}).`,
   });
 
   return result;
+}
+
+/**
+ * Direct Outward (`DIRECT_OUTWARD` - OUT in movement table).
+ */
+export async function directRawOutward({ lotId, qty, destination, reason }, currentUser) {
+  const moveQty = Number(qty);
+  if (Number.isNaN(moveQty) || moveQty <= 0) {
+    throw new Error('Outward quantity must be greater than 0.');
+  }
+  const dest = String(destination || '').trim();
+  const cleanReason = String(reason || '').trim();
+  if (!dest || !cleanReason) {
+    throw new Error('Destination and reason are mandatory for direct outward.');
+  }
+
+  const lotRef = doc(db, COLLECTIONS.RAW_STOCK, lotId);
+  const res = await runTransaction(db, async (tx) => {
+    const lotSnap = await tx.get(lotRef);
+    if (!lotSnap.exists()) throw new Error(`Raw lot ${lotId} not found.`);
+    const d = lotSnap.data();
+
+    return applyStockMovementInTx(tx, {
+      scope: 'raw',
+      lotId,
+      preReadSnap: lotSnap,
+      direction: 'OUT',
+      movementType: MOVEMENT_TYPES.DIRECT_OUTWARD,
+      subType: 'DIRECT_OUTWARD',
+      qty: moveQty,
+      location: dest,
+      referenceDoc: `DIRECT-${new Date().toISOString().slice(0, 10)}`,
+      grnNumber: d.grnNumber || d.sourceGrn || null,
+      performedBy: currentUser,
+      timestamp: serverTimestamp(),
+      notes: `Direct outward to ${dest}: ${cleanReason}`,
+    });
+  });
+
+  await logAuditEvent({
+    action: 'DIRECT_RAW_OUTWARD',
+    module: 'rawStock',
+    performedBy: currentUser,
+    docRef: `rawStock/${lotId}`,
+    details: `Direct outward of ${moveQty} unit(s) from ${lotId} to ${dest}. Reason: ${cleanReason}`,
+  });
+
+  return res;
 }

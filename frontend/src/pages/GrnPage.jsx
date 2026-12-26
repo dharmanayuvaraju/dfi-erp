@@ -7,15 +7,22 @@ import { createGrn, listGrns, normalizeGrnRecord } from '../../../backend/servic
 import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
+import { canUserCost } from '../../../backend/services/accessControlService';
+import { getCostingConfig } from '../../../backend/services/configService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
-import { formatUpdatedClock } from '../utils/formatters';
+import { formatInr, formatUpdatedClock } from '../utils/formatters';
 import Icon from '../components/Icon';
 
 export default function GrnPage() {
   const { profile, role } = useAuth();
   const { showToast } = useToast();
   const canCreate = canRoleAccess(role, ['stores']);
+  const showCost = canUserCost(profile);
+  const [gstMode, setGstMode] = useState('recoverable');
+  const [charges, setCharges] = useState('0');
+  const [gst, setGst] = useState('0');
+  const [freight, setFreight] = useState('0');
 
   const [grns, setGrns] = useState([]);
   const [openPos, setOpenPos] = useState([]);
@@ -38,12 +45,17 @@ export default function GrnPage() {
     setLoading(true);
     setError('');
     try {
-      const [grnRows, poRows] = await Promise.all([listGrns(), listPurchaseOrders()]);
+      const [grnRows, poRows, cfg] = await Promise.all([
+        listGrns(),
+        listPurchaseOrders(),
+        getCostingConfig(),
+      ]);
+      setGstMode(cfg.gstMode || 'recoverable');
       setGrns(grnRows);
       setOpenPos(
         poRows.filter(
           (po) =>
-            (po.status === 'Pending' || po.status === 'Partially Received') &&
+            ['Open', 'Partly received', 'Received - replacement awaited', 'Pending', 'Partially Received'].includes(po.status) &&
             po.totalPendingQty > 0
         )
       );
@@ -90,7 +102,7 @@ export default function GrnPage() {
               .filter(
                 (po) =>
                   !po.isTestData &&
-                  (po.status === 'Pending' || po.status === 'Partially Received') &&
+                  ['Open', 'Partly received', 'Received - replacement awaited', 'Pending', 'Partially Received'].includes(po.status) &&
                   po.totalPendingQty > 0
               ),
             'poNumber'
@@ -154,6 +166,9 @@ export default function GrnPage() {
           invoiceDate,
           receivedLines: receiveLines,
           notes,
+          charges: Number(charges || 0),
+          gst: Number(gst || 0),
+          freight: Number(freight || 0),
         },
         profile
       );
@@ -297,6 +312,22 @@ export default function GrnPage() {
                   placeholder="e.g., Boxes sealed, delivered at Gate 2"
                 />
               </label>
+              {showCost && (
+                <>
+                  <label className="field">
+                    <span>Charges (₹)</span>
+                    <input type="number" step="0.01" min="0" value={charges} onChange={(e) => setCharges(e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>GST (₹) · Mode: {gstMode}</span>
+                    <input type="number" step="0.01" min="0" value={gst} onChange={(e) => setGst(e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Freight (₹)</span>
+                    <input type="number" step="0.01" min="0" value={freight} onChange={(e) => setFreight(e.target.value)} />
+                  </label>
+                </>
+              )}
             </div>
 
             {activePo && receiveLines.length > 0 && (
@@ -450,6 +481,8 @@ export default function GrnPage() {
                 <th>Invoice No.</th>
                 <th>Items</th>
                 <th className="num">Total Qty</th>
+                {showCost && <th className="num">Unit Cost (₹)</th>}
+                {showCost && <th className="num">GRN Cost (₹)</th>}
                 <th>IQC Status</th>
                 <th>Stock Added?</th>
                 <th className="num">Actions</th>
@@ -458,11 +491,11 @@ export default function GrnPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan="9" className="table-empty">Loading GRNs...</td>
+                  <td colSpan={showCost ? 11 : 9} className="table-empty">Loading GRNs...</td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="table-empty">No GRN records yet.</td>
+                  <td colSpan={showCost ? 11 : 9} className="table-empty">No GRN records yet.</td>
                 </tr>
               ) : (
                 filtered.map((g) => (
@@ -481,6 +514,8 @@ export default function GrnPage() {
                       </div>
                     </td>
                     <td className="num">{g.totalReceivedQty}</td>
+                    {showCost && <td className="num">{formatInr(g.unitCost)}</td>}
+                    {showCost && <td className="num">{formatInr(g.cost)}</td>}
                     <td>
                       <span
                         className={`badge ${

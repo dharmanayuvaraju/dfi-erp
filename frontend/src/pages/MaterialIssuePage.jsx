@@ -267,7 +267,7 @@ export default function MaterialIssuePage() {
           <strong>Atomic Transaction Guarantees (Rules #4, #8, #9, #11):</strong> Issuing atomically
           decreases <code>rawStock</code>, prevents double issuing and negative stock, updates{' '}
           <code>mr</code> / <code>mrItems</code>, and appends an immutable <code>ISSUE</code> entry
-          to <code>rawLog</code>.
+          to <code>rawLog</code>. FG issued through an MR or as a Returnable is deliberately NOT retest-gated.
         </div>
       </div>
 

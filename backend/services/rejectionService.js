@@ -21,13 +21,19 @@ import {
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
 import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
-import { makeStockDocId } from './inventoryService';
+import { applyStockMovementInTx, makeRawLotId } from './stockLedgerService';
+import { MOVEMENT_TYPES } from './productionStatuses';
 import { logAuditEvent } from './auditService';
 
 export async function listRejections() {
-  const q = query(collection(db, COLLECTIONS.REJECTIONS), orderBy('createdAt', 'desc'));
+  const q = query(collection(db, COLLECTIONS.REJECTED), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({
+    id: d.id,
+    ...d.data(),
+    activeBalance: Number(d.data().activeBalance ?? d.data().qty ?? 0),
+    outwardSegments: Array.isArray(d.data().outwardSegments) ? d.data().outwardSegments : [],
+  }));
   return sortDocsByNumberDesc(rows, (r) => r.returnNumber || r.rejectionNumber || r.id);
 }
 
@@ -44,16 +50,21 @@ export async function createManualRejection(
   const now = serverTimestamp();
 
   const rejNumber = await runTransaction(db, async (tx) => {
-    const counter = await reserveNextDocNumber(tx, 'REJ', COLLECTIONS.REJECTIONS);
+    const counter = await reserveNextDocNumber(tx, 'REJ', COLLECTIONS.REJECTED);
     counter.commit(now);
-    tx.set(counter.docRef || doc(db, COLLECTIONS.REJECTIONS, counter.docNumber), {
+    tx.set(counter.docRef || doc(db, COLLECTIONS.REJECTED, counter.docNumber), {
       rejectionNumber: counter.docNumber,
+      type: 'MANUAL_REJECTION',
       sourceType,
       referenceDoc: String(referenceDoc || '').trim(),
+      reference: String(referenceDoc || '').trim(),
+      location: sourceType,
       itemCode: item.code,
       description: item.description || item.code,
       uom: item.uom || 'NOS',
       qty: numQty,
+      activeBalance: numQty,
+      outwardSegments: [],
       reason: cleanReason,
       status: 'Open',
       reportedBy: currentUser.email,
@@ -116,10 +127,11 @@ export async function createReturnRequest(
   const now = serverTimestamp();
 
   const retNumber = await runTransaction(db, async (tx) => {
-    const counter = await reserveNextDocNumber(tx, 'RET', COLLECTIONS.REJECTIONS);
+    const counter = await reserveNextDocNumber(tx, 'RET', COLLECTIONS.ORDER_RETURNS);
     counter.commit(now);
-    tx.set(counter.docRef || doc(db, COLLECTIONS.REJECTIONS, counter.docNumber), {
-      rejectionNumber: counter.docNumber,
+    tx.set(counter.docRef || doc(db, COLLECTIONS.ORDER_RETURNS, counter.docNumber), {
+      returnNumber: counter.docNumber,
+      kind: 'Excess',
       sourceType: 'Material Return',
       woNumber: String(woNumber || '').trim(),
       itemCode: item.code,
@@ -129,7 +141,7 @@ export async function createReturnRequest(
       batch: cleanBatch,
       bin: cleanBin,
       reason: cleanReason,
-      status: 'Pending Approval',
+      status: 'Pending',
       stockImpacted: false,
       reportedBy: currentUser.email,
       createdAt: now,
@@ -140,11 +152,11 @@ export async function createReturnRequest(
 
   await logAuditEvent({
     action: 'RETURN_REQUESTED',
-    module: 'rejections',
+    module: 'orderReturns',
     performedBy: currentUser,
-    docRef: `rejections/${retNumber}`,
-    newStatus: 'Pending Approval',
-    details: `Requested return of ${numQty} ${item.uom} of ${item.code} (Batch ${cleanBatch}, Bin ${cleanBin}). Awaiting approval.`,
+    docRef: `orderReturns/${retNumber}`,
+    newStatus: 'Pending',
+    details: `Requested Excess MR return ${retNumber} of ${numQty} ${item.uom} of ${item.code}. No stock moved yet.`,
   });
 
   return retNumber;
@@ -152,65 +164,49 @@ export async function createReturnRequest(
 
 /**
  * Approve a material return request inside a Firestore transaction:
- * increases `rawStock` and writes an immutable `RETURN` ledger entry in `rawLog`.
+ * increases `rawStock` and writes an immutable `EXCESS_RETURN` ledger entry in `rawLog`.
  */
 export async function approveMaterialReturn(ret, currentUser) {
   const now = serverTimestamp();
-  const retRef = doc(db, COLLECTIONS.REJECTIONS, ret.id);
+  const targetCol = ret.returnNumber ? COLLECTIONS.ORDER_RETURNS : COLLECTIONS.REJECTED;
+  const retRef = doc(db, targetCol, ret.id);
 
   await runTransaction(db, async (tx) => {
     const retSnap = await tx.get(retRef);
     if (!retSnap.exists()) throw new Error('Return request not found.');
     const live = retSnap.data();
 
-    if (live.sourceType !== 'Material Return') {
-      throw new Error('Only Material Return records can be approved into raw stock.');
-    }
-    if (live.status !== 'Pending Approval') {
+    if (live.status !== 'Pending' && live.status !== 'Pending Approval') {
       throw new Error(`Return request is already "${live.status}".`);
     }
 
-    const stockId = makeStockDocId(live.itemCode, live.batch, live.bin);
+    const stockId =
+      live.lotId ||
+      makeRawLotId(live.itemCode, live.grnNumber || live.batch || 'OB-NA', live.bin || 'R-01');
     const stockRef = doc(db, COLLECTIONS.RAW_STOCK, stockId);
     const stockSnap = await tx.get(stockRef);
 
-    const qtyBefore = stockSnap.exists() ? Number(stockSnap.data().qty || 0) : 0;
-    const qtyAfter = qtyBefore + Number(live.qty || 0);
-
-    if (stockSnap.exists()) {
-      tx.update(stockRef, {
-        qty: qtyAfter,
-        updatedAt: now,
-        updatedBy: currentUser.email,
-      });
-    } else {
-      tx.set(stockRef, {
+    await applyStockMovementInTx(tx, {
+      scope: 'raw',
+      lotId: stockId,
+      preReadSnap: stockSnap,
+      lotInitData: {
         itemCode: live.itemCode,
         description: live.description,
-        batch: live.batch,
-        bin: live.bin,
-        qty: qtyAfter,
         uom: live.uom || 'NOS',
-        createdAt: now,
-        updatedAt: now,
-        createdBy: currentUser.email,
-      });
-    }
-
-    tx.set(doc(collection(db, COLLECTIONS.RAW_LOG)), {
-      itemCode: live.itemCode,
-      description: live.description,
-      batch: live.batch,
-      bin: live.bin,
-      uom: live.uom || 'NOS',
-      type: 'RETURN',
-      qtyChange: Number(live.qty || 0),
-      balanceBefore: qtyBefore,
-      balanceAfter: qtyAfter,
-      referenceDoc: live.rejectionNumber || ret.id,
-      reason: `Approved unused material return: ${live.reason}`,
-      performedBy: currentUser.email,
+        batch: live.batch || '',
+        bin: live.bin || 'R-01',
+      },
+      direction: 'IN',
+      movementType: MOVEMENT_TYPES.EXCESS_RETURN,
+      subType: 'RETURN',
+      qty: Number(live.qty || 0),
+      location: live.bin || 'Stores Return',
+      referenceDoc: live.returnNumber || live.rejectionNumber || ret.id,
+      grnNumber: live.grnNumber || null,
+      performedBy: currentUser,
       timestamp: now,
+      notes: `Approved unused material return: ${live.reason}`,
     });
 
     tx.update(retRef, {
@@ -224,17 +220,18 @@ export async function approveMaterialReturn(ret, currentUser) {
 
   await logAuditEvent({
     action: 'RETURN_APPROVED',
-    module: 'rejections',
+    module: targetCol,
     performedBy: currentUser,
-    docRef: `rejections/${ret.rejectionNumber || ret.id}`,
-    previousStatus: 'Pending Approval',
+    docRef: `${targetCol}/${ret.returnNumber || ret.rejectionNumber || ret.id}`,
+    previousStatus: ret.status,
     newStatus: 'Approved',
     details: `Approved return of ${ret.qty} ${ret.uom} of ${ret.itemCode} into bin ${ret.bin}. rawLog updated.`,
   });
 }
 
 export async function rejectMaterialReturn(ret, reason, currentUser) {
-  await updateDoc(doc(db, COLLECTIONS.REJECTIONS, ret.id), {
+  const targetCol = ret.returnNumber ? COLLECTIONS.ORDER_RETURNS : COLLECTIONS.REJECTED;
+  await updateDoc(doc(db, targetCol, ret.id), {
     status: 'Rejected',
     stockImpacted: false,
     approvalNote: String(reason || '').trim() || 'Return request declined',
@@ -244,11 +241,11 @@ export async function rejectMaterialReturn(ret, reason, currentUser) {
 
   await logAuditEvent({
     action: 'RETURN_REJECTED',
-    module: 'rejections',
+    module: targetCol,
     performedBy: currentUser,
-    docRef: `rejections/${ret.rejectionNumber || ret.id}`,
-    previousStatus: 'Pending Approval',
+    docRef: `${targetCol}/${ret.returnNumber || ret.rejectionNumber || ret.id}`,
+    previousStatus: ret.status,
     newStatus: 'Rejected',
-    details: `Declined return request ${ret.rejectionNumber || ret.id}. Stock unchanged.`,
+    details: `Declined return request ${ret.returnNumber || ret.rejectionNumber || ret.id}. Stock unchanged.`,
   });
 }
