@@ -6,6 +6,11 @@ import {
   createPurchaseOrder,
   listPurchaseOrders,
 } from '../../../backend/services/poService';
+import {
+  deleteTestDocument,
+  toggleTestDataFlag,
+} from '../../../backend/services/testDataService';
+import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
@@ -37,8 +42,10 @@ export default function ProcurementPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [showTestData, setShowTestData] = useState(false);
   const [selectedPo, setSelectedPo] = useState(null);
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [supplierCode, setSupplierCode] = useState('');
@@ -57,8 +64,12 @@ export default function ProcurementPage() {
         listItems(),
       ]);
       setOrders(poRows);
-      setSuppliers(supRows.filter((s) => s.active !== false));
-      setItems(itemRows.filter((i) => i.active !== false && i.category !== 'Finished Goods'));
+      setSuppliers(supRows.filter((s) => s.active !== false && !s.isTestData));
+      setItems(
+        itemRows.filter(
+          (i) => i.active !== false && !i.isTestData && i.category !== 'Finished Goods'
+        )
+      );
     } catch (err) {
       setError(formatFirebaseError(err));
     } finally {
@@ -72,8 +83,12 @@ export default function ProcurementPage() {
       .then(([poRows, supRows, itemRows]) => {
         if (!active) return;
         setOrders(poRows);
-        setSuppliers(supRows.filter((s) => s.active !== false));
-        setItems(itemRows.filter((i) => i.active !== false && i.category !== 'Finished Goods'));
+        setSuppliers(supRows.filter((s) => s.active !== false && !s.isTestData));
+        setItems(
+          itemRows.filter(
+            (i) => i.active !== false && !i.isTestData && i.category !== 'Finished Goods'
+          )
+        );
         setError('');
       })
       .catch((err) => {
@@ -164,7 +179,54 @@ export default function ProcurementPage() {
     }
   }
 
+  async function handleTogglePoTest(po) {
+    try {
+      const nextFlag = await toggleTestDataFlag(
+        {
+          collectionName: COLLECTIONS.PURCHASE_ORDERS,
+          docId: po.id,
+          label: po.poNumber || po.id,
+          isTestData: !po.isTestData,
+        },
+        profile
+      );
+      showToast(
+        `${po.poNumber} ${nextFlag ? 'marked as Test Data (excluded from totals)' : 'restored'}.`,
+        'success'
+      );
+      await loadAll();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
+  async function handleConfirmDeleteTest() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    try {
+      await deleteTestDocument(
+        {
+          collectionName: COLLECTIONS.PURCHASE_ORDERS,
+          docId: target.id,
+          label: target.poNumber || target.id,
+        },
+        profile
+      );
+      showToast(`Deleted test order ${target.poNumber}.`, 'success');
+      if (selectedPo?.id === target.id) setSelectedPo(null);
+      await loadAll();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
+  const nonTestTotalSpend = orders
+    .filter((po) => !po.isTestData && po.status !== 'Cancelled')
+    .reduce((sum, po) => sum + Number(po.totalAmount || 0), 0);
+
   const filtered = orders.filter((po) => {
+    if (!showTestData && po.isTestData) return false;
     if (statusFilter !== 'All' && po.status !== statusFilter) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
@@ -423,9 +485,20 @@ export default function ProcurementPage() {
             <h2>
               Purchase Order History <span className="badge badge-slate">{filtered.length}</span>
             </h2>
-            <p className="muted small">Ordered vs Received quantities across GRNs</p>
+            <p className="muted small">
+              Ordered vs Received quantities across GRNs · Active Spend (excl. test):{' '}
+              <strong>₹{nonTestTotalSpend.toLocaleString()}</strong>
+            </p>
           </div>
           <div className="toolbar-actions">
+            <label className="checkbox-inline small">
+              <input
+                type="checkbox"
+                checked={showTestData}
+                onChange={(e) => setShowTestData(e.target.checked)}
+              />
+              <span>Show test entries</span>
+            </label>
             <select
               className="search-input"
               value={statusFilter}
@@ -472,8 +545,15 @@ export default function ProcurementPage() {
                 </tr>
               ) : (
                 filtered.map((po) => (
-                  <tr key={po.id}>
-                    <td><code className="code-pill">{po.poNumber}</code></td>
+                  <tr key={po.id} className={po.isTestData ? 'row-test-data' : ''}>
+                    <td>
+                      <code className="code-pill">{po.poNumber}</code>
+                      {po.isTestData && (
+                        <div>
+                          <span className="badge badge-test">Test Data</span>
+                        </div>
+                      )}
+                    </td>
                     <td>{po.supplierName}</td>
                     <td>
                       <div className="chip-list">
@@ -509,6 +589,25 @@ export default function ProcurementPage() {
                             Cancel
                           </button>
                         )}
+                        {canCreate && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs"
+                            onClick={() => handleTogglePoTest(po)}
+                          >
+                            {po.isTestData ? 'Unmark Test' : 'Mark Test'}
+                          </button>
+                        )}
+                        {role === 'admin' && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-xs"
+                            onClick={() => setDeleteTarget(po)}
+                            title="One-click delete test PO"
+                          >
+                            <Icon name="trash" size={12} /> Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -526,6 +625,16 @@ export default function ProcurementPage() {
         confirmLabel="Cancel PO"
         onConfirm={handleConfirmCancel}
         onCancel={() => setCancelTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${deleteTarget?.poNumber}?`}
+        message="This permanently removes this test purchase order and logs TEST_DATA_DELETED. Deletion is blocked if a non-test GRN references it."
+        danger
+        confirmLabel="Delete Test PO"
+        onConfirm={handleConfirmDeleteTest}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

@@ -5,10 +5,16 @@ import {
   toggleSupplierActive,
   updateSupplier,
 } from '../../../backend/services/supplierService';
+import {
+  deleteTestDocument,
+  toggleTestDataFlag,
+} from '../../../backend/services/testDataService';
+import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
 const EMPTY_FORM = {
@@ -32,6 +38,8 @@ export default function SuppliersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [showTestData, setShowTestData] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [editingCode, setEditingCode] = useState(null);
@@ -124,7 +132,46 @@ export default function SuppliersPage() {
     }
   }
 
+  async function handleToggleTest(s) {
+    try {
+      const nextFlag = await toggleTestDataFlag(
+        {
+          collectionName: COLLECTIONS.SUPPLIERS,
+          docId: s.id,
+          label: `${s.code} (${s.name})`,
+          isTestData: !s.isTestData,
+        },
+        profile
+      );
+      showToast(`${s.code} ${nextFlag ? 'marked as Test Data' : 'restored'}.`, 'success');
+      await loadSuppliers();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
+  async function handleConfirmDeleteTest() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    try {
+      await deleteTestDocument(
+        {
+          collectionName: COLLECTIONS.SUPPLIERS,
+          docId: target.id,
+          label: `${target.code} (${target.name})`,
+        },
+        profile
+      );
+      showToast(`Deleted test supplier ${target.code}.`, 'success');
+      await loadSuppliers();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
   const filtered = suppliers.filter((s) => {
+    if (!showTestData && s.isTestData) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -295,13 +342,23 @@ export default function SuppliersPage() {
               Approved Suppliers <span className="badge badge-slate">{filtered.length}</span>
             </h2>
           </div>
-          <input
-            type="search"
-            className="search-input"
-            placeholder="Search supplier or city..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="toolbar-actions">
+            <label className="checkbox-inline small">
+              <input
+                type="checkbox"
+                checked={showTestData}
+                onChange={(e) => setShowTestData(e.target.checked)}
+              />
+              <span>Show test entries</span>
+            </label>
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Search supplier or city..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         </div>
 
         <div className="table-wrap">
@@ -333,9 +390,14 @@ export default function SuppliersPage() {
                 </tr>
               ) : (
                 filtered.map((s) => (
-                  <tr key={s.id}>
+                  <tr key={s.id} className={s.isTestData ? 'row-test-data' : ''}>
                     <td>
                       <code className="code-pill">{s.code}</code>
+                      {s.isTestData && (
+                        <div>
+                          <span className="badge badge-test">Test Data</span>
+                        </div>
+                      )}
                     </td>
                     <td className="font-semibold">{s.name}</td>
                     <td>{s.category || '—'}</td>
@@ -369,6 +431,23 @@ export default function SuppliersPage() {
                           >
                             {s.active !== false ? 'Deactivate' : 'Activate'}
                           </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs"
+                            onClick={() => handleToggleTest(s)}
+                          >
+                            {s.isTestData ? 'Unmark Test' : 'Mark Test'}
+                          </button>
+                          {role === 'admin' && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              onClick={() => setDeleteTarget(s)}
+                              title="One-click delete test supplier"
+                            >
+                              <Icon name="trash" size={12} /> Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}
@@ -379,6 +458,16 @@ export default function SuppliersPage() {
           </table>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete supplier ${deleteTarget?.code}?`}
+        message="This permanently removes this test supplier and logs TEST_DATA_DELETED. Deletion is blocked if non-test POs or GRNs reference it."
+        danger
+        confirmLabel="Delete Test Supplier"
+        onConfirm={handleConfirmDeleteTest}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

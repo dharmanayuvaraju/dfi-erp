@@ -23,6 +23,34 @@ export function extractDocSequence(docId, prefix) {
   return match ? Number(match[1]) : 0;
 }
 
+export function parseDocNumber(value) {
+  const str = String(value || '').trim();
+  const match = str.match(/^(.*?)-(\d+)$/i);
+  if (match) {
+    return { prefix: match[1].toUpperCase(), num: Number(match[2]) };
+  }
+  const trailing = str.match(/(\d+)$/);
+  return { prefix: '', num: trailing ? Number(trailing[1]) : 0 };
+}
+
+/**
+ * Sorts document rows numerically descending by document number (newest first),
+ * independent of timestamp drift or string zero-padding differences.
+ */
+export function sortDocsByNumberDesc(rows, fieldOrGetter = 'id') {
+  const getVal =
+    typeof fieldOrGetter === 'function'
+      ? fieldOrGetter
+      : (row) => row?.[fieldOrGetter] || row?.id || '';
+  return [...(rows || [])].sort((a, b) => {
+    const pa = parseDocNumber(getVal(a));
+    const pb = parseDocNumber(getVal(b));
+    if (pb.num !== pa.num) return pb.num - pa.num;
+    if (pb.prefix !== pa.prefix) return pb.prefix.localeCompare(pa.prefix);
+    return String(getVal(b)).localeCompare(String(getVal(a)));
+  });
+}
+
 /**
  * Call inside `runTransaction(db, async (tx) => { ... })` BEFORE any writes.
  * Checks up to `maxAttempts` candidate IDs against `collectionName` so an

@@ -4,6 +4,7 @@ import { COLLECTIONS } from '../../../firebase/collections';
 import { subscribeQuery } from '../../../firebase/realtime';
 import { listPurchaseOrders, normalizePoRecord } from '../../../backend/services/poService';
 import { createGrn, listGrns, normalizeGrnRecord } from '../../../backend/services/grnService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
@@ -67,7 +68,7 @@ export default function GrnPage() {
       COLLECTIONS.GRN,
       [orderBy('createdAt', 'desc')],
       (rows) => {
-        setGrns(rows.map(normalizeGrnRecord));
+        setGrns(sortDocsByNumberDesc(rows.map(normalizeGrnRecord), 'grnNumber'));
         grnReady = true;
         setError('');
         markReady();
@@ -83,13 +84,17 @@ export default function GrnPage() {
       [orderBy('createdAt', 'desc')],
       (rows) => {
         setOpenPos(
-          rows
-            .map(normalizePoRecord)
-            .filter(
-              (po) =>
-                (po.status === 'Pending' || po.status === 'Partially Received') &&
-                po.totalPendingQty > 0
-            )
+          sortDocsByNumberDesc(
+            rows
+              .map(normalizePoRecord)
+              .filter(
+                (po) =>
+                  !po.isTestData &&
+                  (po.status === 'Pending' || po.status === 'Partially Received') &&
+                  po.totalPendingQty > 0
+              ),
+            'poNumber'
+          )
         );
         poReady = true;
         setError('');

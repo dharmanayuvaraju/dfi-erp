@@ -21,13 +21,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { logAuditEvent } from './auditService';
 
 export async function listMaterialRequests() {
   const q = query(collection(db, COLLECTIONS.MR), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'mrNumber');
 }
 
 export async function listAllMrItems() {

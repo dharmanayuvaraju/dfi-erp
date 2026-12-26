@@ -14,6 +14,7 @@ export default function Layout({ activePage, activeTitle, onSelectPage, profile,
         role={profile?.role}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        onLogout={onLogout}
       />
       <div className="app-main">
         <Topbar
@@ -25,7 +26,7 @@ export default function Layout({ activePage, activeTitle, onSelectPage, profile,
         <div className="shared-banner" role="status">
           <Icon name="info" size={15} />
           <span>
-            Shared training dataset — anyone with this link can change these numbers.
+            Shared training dataset. Changes are saved for everyone using this demo.
             {profile?.role === 'accounts'
               ? ' You are signed in as Accounts (read-only access).'
               : ''}

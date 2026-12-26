@@ -77,8 +77,8 @@ export default function BomPage() {
     return acc;
   }, {});
 
-  const fgItems = items.filter((i) => i.category === 'Finished Goods');
-  const rawItems = items.filter((i) => i.category !== 'Finished Goods');
+  const fgItems = items.filter((i) => !i.isTestData && i.category === 'Finished Goods');
+  const rawItems = items.filter((i) => !i.isTestData && i.category !== 'Finished Goods');
   const activeBom = boms.find((b) => b.id === selectedBomId) || boms[0] || null;
   const requirements = calculateBomRequirements(activeBom, calcQty);
 

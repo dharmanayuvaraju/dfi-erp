@@ -10,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { calculateBomRequirements } from './bomService';
 import { logAuditEvent } from './auditService';
 
@@ -19,7 +19,8 @@ export const WO_STATUSES = ['WIP', 'Hold', 'Completed', 'Cancelled'];
 export async function listWorkOrders() {
   const q = query(collection(db, COLLECTIONS.PRODUCTION_ORDERS), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'woNumber');
 }
 
 /**

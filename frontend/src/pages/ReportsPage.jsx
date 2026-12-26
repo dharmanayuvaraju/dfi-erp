@@ -168,6 +168,7 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [includeTestData, setIncludeTestData] = useState(false);
 
   const activeDef =
     availableReports.find((d) => d.id === selectedId) || availableReports[0] || REPORT_DEFS[3];
@@ -211,6 +212,7 @@ export default function ReportsPage() {
   }, [activeDef]);
 
   const filtered = rows.filter((row) => {
+    if (!includeTestData && row.isTestData) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return activeDef.columns.some((c) => {
@@ -295,13 +297,23 @@ export default function ReportsPage() {
               {activeDef.label} <span className="badge badge-slate">{filtered.length} rows</span>
             </h2>
           </div>
-          <input
-            type="search"
-            className="search-input"
-            placeholder="Filter report rows..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <div className="toolbar-actions">
+            <label className="checkbox-inline small">
+              <input
+                type="checkbox"
+                checked={includeTestData}
+                onChange={(e) => setIncludeTestData(e.target.checked)}
+              />
+              <span>Include test data</span>
+            </label>
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Filter report rows..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         </div>
         <div className="table-wrap">
           <table className="data-table">

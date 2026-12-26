@@ -4,6 +4,7 @@ import { COLLECTIONS } from '../../../firebase/collections';
 import { subscribeQuery } from '../../../firebase/realtime';
 import { listIqcs, normalizeIqcRecord } from '../../../backend/services/iqcService';
 import { inwardFromIqc, listRawLog, listRawStock } from '../../../backend/services/inventoryService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
@@ -83,9 +84,12 @@ export default function RawStockPage() {
           [orderBy('createdAt', 'desc')],
           (rows) => {
             setPendingIqcs(
-              rows
-                .map(normalizeIqcRecord)
-                .filter((i) => i.inwardStatus === 'Pending Inward' && i.totalAccepted > 0)
+              sortDocsByNumberDesc(
+                rows
+                  .map(normalizeIqcRecord)
+                  .filter((i) => i.inwardStatus === 'Pending Inward' && i.totalAccepted > 0),
+                'iqcNumber'
+              )
             );
             setLastUpdated(formatUpdatedClock());
           },

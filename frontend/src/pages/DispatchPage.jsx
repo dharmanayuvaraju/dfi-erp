@@ -11,6 +11,7 @@ import {
   listGdns,
 } from '../../../backend/services/dispatchService';
 import { formatFirebaseError } from '../../../backend/services/authService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -59,7 +60,9 @@ export default function DispatchPage() {
       setRequests(reqRows);
       setGdns(gdnRows);
       setFgStock(stockRows);
-      const fgs = itemRows.filter((i) => i.category === 'Finished Goods' && i.active !== false);
+      const fgs = itemRows.filter(
+        (i) => i.category === 'Finished Goods' && i.active !== false && !i.isTestData
+      );
       setFgItems(fgs);
       if (fgs.length > 0) setReqForm((f) => ({ ...f, itemCode: f.itemCode || fgs[0].code }));
       setLastUpdated(formatUpdatedClock());
@@ -82,7 +85,7 @@ export default function DispatchPage() {
         COLLECTIONS.SALES_DISPATCH,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setRequests(rows);
+          setRequests(sortDocsByNumberDesc(rows, 'dispatchNumber'));
           setLoading(false);
           setError('');
           setLastUpdated(formatUpdatedClock());
@@ -96,7 +99,7 @@ export default function DispatchPage() {
         COLLECTIONS.GDN,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setGdns(rows);
+          setGdns(sortDocsByNumberDesc(rows, 'gdnNumber'));
           setLastUpdated(formatUpdatedClock());
         },
         onErr

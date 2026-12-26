@@ -13,6 +13,7 @@ import {
   updateRejectionDisposition,
 } from '../../../backend/services/rejectionService';
 import { formatFirebaseError } from '../../../backend/services/authService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -88,7 +89,9 @@ export default function RejectionsPage() {
       COLLECTIONS.REJECTIONS,
       [orderBy('createdAt', 'desc')],
       (rows) => {
-        setRecords(rows);
+        setRecords(
+          sortDocsByNumberDesc(rows, (r) => r.returnNumber || r.rejectionNumber || r.id)
+        );
         rejReady = true;
         setError('');
         markReady();
@@ -103,7 +106,7 @@ export default function RejectionsPage() {
       COLLECTIONS.ITEMS,
       [orderBy('code', 'asc')],
       (rows) => {
-        setItems(rows.filter((i) => i.category !== 'Finished Goods'));
+        setItems(rows.filter((i) => !i.isTestData && i.category !== 'Finished Goods'));
         itemReady = true;
         setError('');
         markReady();

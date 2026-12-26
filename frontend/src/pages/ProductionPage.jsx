@@ -13,6 +13,7 @@ import {
   updateWorkOrderStatus,
 } from '../../../backend/services/productionService';
 import { formatFirebaseError } from '../../../backend/services/authService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -91,7 +92,7 @@ export default function ProductionPage() {
         COLLECTIONS.PRODUCTION_ORDERS,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setWorkOrders(rows);
+          setWorkOrders(sortDocsByNumberDesc(rows, 'woNumber'));
           setLoading(false);
           setError('');
           setLastUpdated(formatUpdatedClock());
@@ -132,7 +133,7 @@ export default function ProductionPage() {
           COLLECTIONS.MR,
           [orderBy('createdAt', 'desc')],
           (rows) => {
-            setMrs(rows);
+            setMrs(sortDocsByNumberDesc(rows, 'mrNumber'));
             setLastUpdated(formatUpdatedClock());
           },
           onErr

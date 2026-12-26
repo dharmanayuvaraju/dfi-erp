@@ -20,7 +20,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { normalizeGrnRecord } from './grnService';
 import { logAuditEvent } from './auditService';
 
@@ -130,7 +130,8 @@ export function normalizeIqcRecord(iqc) {
 export async function listIqcs() {
   const q = query(collection(db, COLLECTIONS.IQC), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => normalizeIqcRecord({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => normalizeIqcRecord({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'iqcNumber');
 }
 
 export async function submitIqcInspection({ grnId, lines, notes = '' }, currentUser) {

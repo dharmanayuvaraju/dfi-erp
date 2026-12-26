@@ -20,14 +20,15 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { makeStockDocId } from './inventoryService';
 import { logAuditEvent } from './auditService';
 
 export async function listRejections() {
   const q = query(collection(db, COLLECTIONS.REJECTIONS), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, (r) => r.returnNumber || r.rejectionNumber || r.id);
 }
 
 export async function createManualRejection(

@@ -9,6 +9,7 @@ import {
 } from '../../../backend/services/mrService';
 import { listRawLog, listRawStock } from '../../../backend/services/inventoryService';
 import { listWorkOrders } from '../../../backend/services/productionService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
@@ -77,7 +78,10 @@ export default function MaterialIssuePage() {
         [orderBy('createdAt', 'desc')],
         (rows) => {
           setOpenMrs(
-            rows.filter((m) => m.status === 'Pending' || m.status === 'Partially Fulfilled')
+            sortDocsByNumberDesc(
+              rows.filter((m) => m.status === 'Pending' || m.status === 'Partially Fulfilled'),
+              'mrNumber'
+            )
           );
           setLoading(false);
           setError('');
@@ -128,7 +132,7 @@ export default function MaterialIssuePage() {
         COLLECTIONS.PRODUCTION_ORDERS,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setWorkOrders(rows);
+          setWorkOrders(sortDocsByNumberDesc(rows, 'woNumber'));
           setLastUpdated(formatUpdatedClock());
         },
         onErr

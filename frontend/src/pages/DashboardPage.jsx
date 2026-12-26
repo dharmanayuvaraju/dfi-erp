@@ -4,9 +4,10 @@ import { seedPhase1DemoData } from '../../../backend/services/seedService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { APP_CONFIG } from '../../../firebase/config';
 import { ROLES } from '../constants/roles';
-import { formatUpdatedClock } from '../utils/formatters';
+import { filterAuditLogsByTime, formatUpdatedClock } from '../utils/formatters';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
+import AuditTimeFilter from '../components/AuditTimeFilter';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ErpStages3DScene from '../components/ErpStages3DScene';
 import Icon from '../components/Icon';
@@ -57,6 +58,9 @@ export default function DashboardPage({ onNavigate }) {
   const [seeding, setSeeding] = useState(false);
   const [showSeedModal, setShowSeedModal] = useState(false);
   const [searchAlert, setSearchAlert] = useState('');
+  const [showSignIns, setShowSignIns] = useState(false);
+  const [auditPreset, setAuditPreset] = useState('all');
+  const [auditDate, setAuditDate] = useState('');
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -131,6 +135,15 @@ export default function DashboardPage({ onNavigate }) {
     (item) => item.status === 'low' || item.status === 'critical'
   ).length;
 
+  const SIGN_IN_ACTIONS = new Set(['USER_LOGIN', 'USER_LOGOUT', 'USER_PROFILE_CREATED']);
+  const docFilteredActivities = (data?.recentActivities || []).filter(
+    (log) => showSignIns || !SIGN_IN_ACTIONS.has(log.action)
+  );
+  const visibleActivities = filterAuditLogsByTime(docFilteredActivities, {
+    preset: auditPreset,
+    customDate: auditDate,
+  }).slice(0, 15);
+
   return (
     <div className="dashboard-stack">
       <div className="dashboard-toolbar">
@@ -188,6 +201,95 @@ export default function DashboardPage({ onNavigate }) {
           </div>
         </div>
       )}
+
+      {/* Next Step Guidance Line above KPI Grid (Item 3) */}
+      {!loading && !error && !data?.isEmpty && data?.nextStep && (
+        <div
+          className={`next-step-bar ${data.nextStep.moduleId ? '' : 'next-step-bar-ok'}`}
+          role="status"
+        >
+          <span>
+            <strong>Next step:</strong>{' '}
+            {data.nextStep.moduleId ? (
+              <button
+                type="button"
+                className="next-step-link"
+                onClick={() => onNavigate(data.nextStep.moduleId)}
+              >
+                {data.nextStep.text} →
+              </button>
+            ) : (
+              <span>{data.nextStep.text}</span>
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <section className="kpi-grid" aria-label="Manufacturing ERP Metrics">
+        <KpiCard
+          title="Total Raw Material Stock"
+          value={loading ? '—' : `${kpis.totalRawStock ?? 0}`}
+          subtitle={`${data?.counts?.rawStockBatches ?? 0} tracked stock batches`}
+          icon="database"
+          accent="indigo"
+        />
+        <KpiCard
+          title="Total Finished Goods"
+          value={loading ? '—' : `${kpis.totalFgStock ?? 0}`}
+          subtitle="Available DFI Battery Packs"
+          icon="checkCircle"
+          accent="emerald"
+        />
+        <KpiCard
+          title="Pending Purchase Orders"
+          value={loading ? '—' : kpis.pendingPOs}
+          restricted={!loading && kpis.pendingPOs === null}
+          subtitle="Open or partially received"
+          icon="cart"
+          accent="blue"
+        />
+        <KpiCard
+          title="Pending GRNs"
+          value={loading ? '—' : kpis.pendingGRNs}
+          restricted={!loading && kpis.pendingGRNs === null}
+          subtitle="Waiting for IQC inspection"
+          icon="truck"
+          accent="amber"
+        />
+        <KpiCard
+          title="Pending IQC Inspections"
+          value={loading ? '—' : kpis.pendingIQCs}
+          restricted={!loading && kpis.pendingIQCs === null}
+          subtitle="Inspection / inward pending"
+          icon="shield"
+          accent="amber"
+        />
+        <KpiCard
+          title="Active Production Orders"
+          value={loading ? '—' : kpis.activeWOs}
+          restricted={!loading && kpis.activeWOs === null}
+          subtitle="WIP, Hold, or Planned WOs"
+          icon="factory"
+          accent="violet"
+        />
+        <KpiCard
+          title="Pending Material Requests"
+          value={loading ? '—' : kpis.pendingMRs}
+          restricted={!loading && kpis.pendingMRs === null}
+          subtitle="Awaiting raw material issue"
+          icon="clipboard"
+          accent="cyan"
+        />
+        <KpiCard
+          title="Pending Dispatches"
+          value={loading ? '—' : kpis.pendingDispatches}
+          restricted={!loading && kpis.pendingDispatches === null}
+          subtitle="Ready for GDN creation"
+          icon="send"
+          accent="rose"
+        />
+      </section>
 
       {/* Live Battery Inventory / Ready-to-Deliver Snapshot */}
       {!loading && !error && !data?.isEmpty && data?.liveDelivery && (
@@ -259,72 +361,6 @@ export default function DashboardPage({ onNavigate }) {
           </div>
         </section>
       )}
-
-      {/* KPI Cards */}
-      <section className="kpi-grid" aria-label="Manufacturing ERP Metrics">
-        <KpiCard
-          title="Total Raw Material Stock"
-          value={loading ? '—' : `${kpis.totalRawStock ?? 0}`}
-          subtitle={`${data?.counts?.rawStockBatches ?? 0} tracked stock batches`}
-          icon="database"
-          accent="indigo"
-        />
-        <KpiCard
-          title="Total Finished Goods"
-          value={loading ? '—' : `${kpis.totalFgStock ?? 0}`}
-          subtitle="Available DFI Battery Packs"
-          icon="checkCircle"
-          accent="emerald"
-        />
-        <KpiCard
-          title="Pending Purchase Orders"
-          value={loading ? '—' : kpis.pendingPOs}
-          restricted={!loading && kpis.pendingPOs === null}
-          subtitle="Open or partially received"
-          icon="cart"
-          accent="blue"
-        />
-        <KpiCard
-          title="Pending GRNs"
-          value={loading ? '—' : kpis.pendingGRNs}
-          restricted={!loading && kpis.pendingGRNs === null}
-          subtitle="Waiting for IQC inspection"
-          icon="truck"
-          accent="amber"
-        />
-        <KpiCard
-          title="Pending IQC Inspections"
-          value={loading ? '—' : kpis.pendingIQCs}
-          restricted={!loading && kpis.pendingIQCs === null}
-          subtitle="Inspection / inward pending"
-          icon="shield"
-          accent="amber"
-        />
-        <KpiCard
-          title="Active Production Orders"
-          value={loading ? '—' : kpis.activeWOs}
-          restricted={!loading && kpis.activeWOs === null}
-          subtitle="WIP, Hold, or Planned WOs"
-          icon="factory"
-          accent="violet"
-        />
-        <KpiCard
-          title="Pending Material Requests"
-          value={loading ? '—' : kpis.pendingMRs}
-          restricted={!loading && kpis.pendingMRs === null}
-          subtitle="Awaiting raw material issue"
-          icon="clipboard"
-          accent="cyan"
-        />
-        <KpiCard
-          title="Pending Dispatches"
-          value={loading ? '—' : kpis.pendingDispatches}
-          restricted={!loading && kpis.pendingDispatches === null}
-          subtitle="Ready for GDN creation"
-          icon="send"
-          accent="rose"
-        />
-      </section>
 
       {/* Interactive Floating Stages & Stock Movement Rules */}
       <section className="panel panel-3d-stages">
@@ -418,8 +454,26 @@ export default function DashboardPage({ onNavigate }) {
             <div>
               <h2>Recent Activities</h2>
               <p className="muted small">
-                Append-only audit trail from <code>auditLogs</code>
+                {showSignIns
+                  ? 'All recent audit events including sign-ins & sign-outs'
+                  : 'Document & stock events only (use toggle to show sign-ins)'}
               </p>
+            </div>
+            <div className="toolbar-actions">
+              <label className="checkbox-inline small">
+                <input
+                  type="checkbox"
+                  checked={showSignIns}
+                  onChange={(e) => setShowSignIns(e.target.checked)}
+                />
+                <span>Show sign-ins</span>
+              </label>
+              <AuditTimeFilter
+                preset={auditPreset}
+                customDate={auditDate}
+                onChangePreset={setAuditPreset}
+                onChangeDate={setAuditDate}
+              />
             </div>
           </div>
           <div className="table-wrap">
@@ -439,14 +493,14 @@ export default function DashboardPage({ onNavigate }) {
                       Loading audit logs...
                     </td>
                   </tr>
-                ) : (data?.recentActivities || []).length === 0 ? (
+                ) : visibleActivities.length === 0 ? (
                   <tr>
                     <td colSpan="4" className="table-empty">
-                      No audit activity recorded yet.
+                      No matching audit activity recorded.
                     </td>
                   </tr>
                 ) : (
-                  data.recentActivities.map((log) => (
+                  visibleActivities.map((log) => (
                     <tr key={log.id}>
                       <td>
                         <div className="activity-action">{log.action}</div>

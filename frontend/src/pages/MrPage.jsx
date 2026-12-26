@@ -12,6 +12,7 @@ import {
   listMaterialRequests,
 } from '../../../backend/services/mrService';
 import { formatFirebaseError } from '../../../backend/services/authService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -87,7 +88,7 @@ export default function MrPage() {
         COLLECTIONS.MR,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setMrs(rows);
+          setMrs(sortDocsByNumberDesc(rows, 'mrNumber'));
           setLoading(false);
           setError('');
           setLastUpdated(formatUpdatedClock());
@@ -113,7 +114,12 @@ export default function MrPage() {
         COLLECTIONS.PRODUCTION_ORDERS,
         [orderBy('createdAt', 'desc')],
         (rows) => {
-          setWorkOrders(rows.filter((w) => w.status === 'WIP' || w.status === 'Hold'));
+          setWorkOrders(
+            sortDocsByNumberDesc(
+              rows.filter((w) => w.status === 'WIP' || w.status === 'Hold'),
+              'woNumber'
+            )
+          );
           setLastUpdated(formatUpdatedClock());
         },
         onErr

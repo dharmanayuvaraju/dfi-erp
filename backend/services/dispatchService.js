@@ -21,19 +21,21 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { logAuditEvent } from './auditService';
 
 export async function listDispatchRequests() {
   const q = query(collection(db, COLLECTIONS.SALES_DISPATCH), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'dispatchNumber');
 }
 
 export async function listGdns() {
   const q = query(collection(db, COLLECTIONS.GDN), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'gdnNumber');
 }
 
 export async function createDispatchRequest(

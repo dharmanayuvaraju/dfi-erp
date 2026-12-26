@@ -9,7 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { logAuditEvent } from './auditService';
 
 /**
@@ -59,7 +59,8 @@ export function normalizePoRecord(po) {
 export async function listPurchaseOrders() {
   const q = query(collection(db, COLLECTIONS.PURCHASE_ORDERS), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => normalizePoRecord({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => normalizePoRecord({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'poNumber');
 }
 
 export async function createPurchaseOrder({ supplier, lines, expectedDate = '', notes = '' }, currentUser) {

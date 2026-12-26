@@ -12,7 +12,7 @@ const STAGE_META = {
   'Insights & Training': { tag: 'Stage 4', color: '#f59e0b' },
 };
 
-export default function Sidebar({ activePage, onSelect, role, open, onClose }) {
+export default function Sidebar({ activePage, onSelect, role, open, onClose, onLogout }) {
   const roleInfo = ROLES[role];
 
   return (
@@ -30,7 +30,7 @@ export default function Sidebar({ activePage, onSelect, role, open, onClose }) {
         <div className="sidebar-env">
           <span className="env-dot" />
           <span>
-            {APP_CONFIG.modeLabel}: {APP_CONFIG.projectId}
+            DFI ERP Training Simulator · {APP_CONFIG.modeLabel} ({APP_CONFIG.projectId})
           </span>
         </div>
 
@@ -83,6 +83,19 @@ export default function Sidebar({ activePage, onSelect, role, open, onClose }) {
             <div className="sidebar-role-title">Signed in as {roleInfo?.label || role}</div>
             <div className="sidebar-role-desc">{roleInfo?.department || 'Training User'}</div>
           </div>
+          {onLogout && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm mobile-only drawer-signout-btn"
+              onClick={() => {
+                onClose();
+                onLogout();
+              }}
+            >
+              <Icon name="logout" size={15} />
+              <span>Sign Out</span>
+            </button>
+          )}
         </div>
       </aside>
     </>

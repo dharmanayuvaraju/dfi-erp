@@ -4,6 +4,7 @@ import { COLLECTIONS } from '../../../firebase/collections';
 import { subscribeQuery } from '../../../firebase/realtime';
 import { listWorkOrders } from '../../../backend/services/productionService';
 import { inwardFinishedGoods, listFgLog, listFgStock } from '../../../backend/services/fgService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
@@ -105,10 +106,13 @@ export default function FinishedGoodsPage() {
           [orderBy('createdAt', 'desc')],
           (rows) => {
             setWorkOrders(
-              rows.filter(
-                (w) =>
-                  w.status === 'Completed' &&
-                  Number(w.fgInwardedQty || w.completedQty || 0) < Number(w.plannedQty || 0)
+              sortDocsByNumberDesc(
+                rows.filter(
+                  (w) =>
+                    w.status === 'Completed' &&
+                    Number(w.fgInwardedQty || w.completedQty || 0) < Number(w.plannedQty || 0)
+                ),
+                'woNumber'
               )
             );
             setLastUpdated(formatUpdatedClock());

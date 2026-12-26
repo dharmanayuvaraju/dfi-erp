@@ -18,14 +18,24 @@ import {
 } from '../../../backend/services/adminService';
 import { listMaterialRequests } from '../../../backend/services/mrService';
 import { listWorkOrders } from '../../../backend/services/productionService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
+import { listPurchaseOrders } from '../../../backend/services/poService';
+import { listSuppliers } from '../../../backend/services/supplierService';
+import { listItems } from '../../../backend/services/itemService';
+import {
+  deleteTestDocument,
+  toggleTestDataFlag,
+} from '../../../backend/services/testDataService';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
 import {
+  filterAuditLogsByTime,
   formatShortTime,
   formatUpdatedClock,
   formatWorkOrderLabel,
 } from '../utils/formatters';
+import AuditTimeFilter from '../components/AuditTimeFilter';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
@@ -46,6 +56,11 @@ export default function AdminPage() {
   const [browseName, setBrowseName] = useState(COLLECTIONS.ITEMS);
   const [browseDocs, setBrowseDocs] = useState([]);
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditPreset, setAuditPreset] = useState('all');
+  const [auditDate, setAuditDate] = useState('');
+  const [testSearch, setTestSearch] = useState('');
+  const [testCandidates, setTestCandidates] = useState([]);
+  const [deleteTestTarget, setDeleteTestTarget] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState('');
   const [error, setError] = useState('');
@@ -65,22 +80,48 @@ export default function AdminPage() {
     setLoading(true);
     setError('');
     try {
-      const [u, c, a, rec, docs, mrRows, woRows] = await Promise.all([
+      const [u, c, a, rec, docs, mrRows, woRows, poRows, supRows, itemRows] = await Promise.all([
         listAllUsers(),
         listCounters(),
-        listAuditLogs(120),
+        listAuditLogs(300),
         runStockReconciliation(),
         browseCollection(browseName, 40),
         listMaterialRequests(),
         listWorkOrders(),
+        listPurchaseOrders(),
+        listSuppliers(),
+        listItems(),
       ]);
       setUsers(u);
       setCounters(c);
       setAuditLogs(a);
       setReconciliation(rec);
       setBrowseDocs(docs);
-      setMrs(mrRows);
-      setWorkOrders(woRows);
+      setMrs(sortDocsByNumberDesc(mrRows, 'mrNumber'));
+      setWorkOrders(sortDocsByNumberDesc(woRows, 'woNumber'));
+      setTestCandidates([
+        ...poRows.map((p) => ({
+          collectionName: COLLECTIONS.PURCHASE_ORDERS,
+          docId: p.id,
+          code: p.poNumber || p.id,
+          label: `${p.poNumber || p.id} — ${p.supplierName || ''} (₹${Number(p.totalAmount || 0).toLocaleString()})`,
+          isTestData: Boolean(p.isTestData),
+        })),
+        ...supRows.map((s) => ({
+          collectionName: COLLECTIONS.SUPPLIERS,
+          docId: s.id,
+          code: s.code || s.id,
+          label: `Supplier ${s.code || s.id} — ${s.name || ''}`,
+          isTestData: Boolean(s.isTestData),
+        })),
+        ...itemRows.map((it) => ({
+          collectionName: COLLECTIONS.ITEMS,
+          docId: it.id,
+          code: it.code || it.id,
+          label: `Item ${it.code || it.id} — ${it.description || ''}`,
+          isTestData: Boolean(it.isTestData),
+        })),
+      ]);
       setLastUpdated(formatUpdatedClock());
     } catch (err) {
       setError(formatFirebaseError(err));
@@ -118,20 +159,20 @@ export default function AdminPage() {
       }, onErr)
     );
     unsubs.push(
-      subscribeQuery(COLLECTIONS.AUDIT_LOGS, [orderBy('timestamp', 'desc'), limit(120)], (rows) => {
+      subscribeQuery(COLLECTIONS.AUDIT_LOGS, [orderBy('timestamp', 'desc'), limit(300)], (rows) => {
         setAuditLogs(rows);
         setLastUpdated(formatUpdatedClock());
       }, onErr)
     );
     unsubs.push(
       subscribeQuery(COLLECTIONS.MR, [orderBy('createdAt', 'desc')], (rows) => {
-        setMrs(rows);
+        setMrs(sortDocsByNumberDesc(rows, 'mrNumber'));
         refreshDiagnostics();
       }, onErr)
     );
     unsubs.push(
       subscribeQuery(COLLECTIONS.PRODUCTION_ORDERS, [orderBy('createdAt', 'desc')], (rows) => {
-        setWorkOrders(rows);
+        setWorkOrders(sortDocsByNumberDesc(rows, 'woNumber'));
         refreshDiagnostics();
       }, onErr)
     );
@@ -149,10 +190,39 @@ export default function AdminPage() {
     );
 
     // Initial full load + collection browser sync
-    Promise.all([runStockReconciliation(), browseCollection(browseName, 40)])
-      .then(([rec, docs]) => {
+    Promise.all([
+      runStockReconciliation(),
+      browseCollection(browseName, 40),
+      listPurchaseOrders(),
+      listSuppliers(),
+      listItems(),
+    ])
+      .then(([rec, docs, poRows, supRows, itemRows]) => {
         setReconciliation(rec);
         setBrowseDocs(docs);
+        setTestCandidates([
+          ...poRows.map((p) => ({
+            collectionName: COLLECTIONS.PURCHASE_ORDERS,
+            docId: p.id,
+            code: p.poNumber || p.id,
+            label: `${p.poNumber || p.id} — ${p.supplierName || ''} (₹${Number(p.totalAmount || 0).toLocaleString()})`,
+            isTestData: Boolean(p.isTestData),
+          })),
+          ...supRows.map((s) => ({
+            collectionName: COLLECTIONS.SUPPLIERS,
+            docId: s.id,
+            code: s.code || s.id,
+            label: `Supplier ${s.code || s.id} — ${s.name || ''}`,
+            isTestData: Boolean(s.isTestData),
+          })),
+          ...itemRows.map((it) => ({
+            collectionName: COLLECTIONS.ITEMS,
+            docId: it.id,
+            code: it.code || it.id,
+            label: `Item ${it.code || it.id} — ${it.description || ''}`,
+            isTestData: Boolean(it.isTestData),
+          })),
+        ]);
         setError('');
         setLastUpdated(formatUpdatedClock());
       })
@@ -289,7 +359,52 @@ export default function AdminPage() {
     }
   }
 
-  const filteredLogs = auditLogs.filter((l) => {
+  async function handleToggleTestEntry(entry) {
+    setRepairBusy(`test-flag-${entry.collectionName}-${entry.docId}`);
+    try {
+      const nextFlag = await toggleTestDataFlag(
+        {
+          collectionName: entry.collectionName,
+          docId: entry.docId,
+          label: entry.label,
+          isTestData: !entry.isTestData,
+        },
+        profile
+      );
+      showToast(
+        `${entry.code} ${nextFlag ? 'marked as test data (excluded from totals)' : 'restored to standard records'}.`,
+        'success'
+      );
+      await loadOverview();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    } finally {
+      setRepairBusy('');
+    }
+  }
+
+  async function handleConfirmDeleteTest() {
+    if (!deleteTestTarget) return;
+    const target = deleteTestTarget;
+    setDeleteTestTarget(null);
+    setRepairBusy(`test-del-${target.collectionName}-${target.docId}`);
+    try {
+      await deleteTestDocument(target, profile);
+      showToast(`Deleted test record ${target.code} and logged TEST_DATA_DELETED.`, 'success');
+      await loadOverview();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    } finally {
+      setRepairBusy('');
+    }
+  }
+
+  const timeFilteredLogs = filterAuditLogsByTime(auditLogs, {
+    preset: auditPreset,
+    customDate: auditDate,
+  });
+
+  const filteredLogs = timeFilteredLogs.filter((l) => {
     if (!auditSearch.trim()) return true;
     const q = auditSearch.toLowerCase();
     return (
@@ -518,6 +633,98 @@ export default function AdminPage() {
               </table>
             </div>
           </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Test Data Management (Exclude or Delete Test Entries)</h2>
+                <p className="muted small">
+                  Mark documents as test data to exclude them from KPI/report totals, or permanently
+                  delete unreferenced test records.
+                </p>
+              </div>
+              <input
+                type="search"
+                className="search-input"
+                placeholder="Search PO, supplier, item (e.g. PO-0012, dyd, YU054)..."
+                value={testSearch}
+                onChange={(e) => setTestSearch(e.target.value)}
+              />
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Collection</th>
+                    <th>Document</th>
+                    <th>Classification</th>
+                    <th className="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {testCandidates
+                    .filter((item) => {
+                      if (!testSearch.trim()) return item.isTestData;
+                      const q = testSearch.toLowerCase();
+                      return (
+                        item.code.toLowerCase().includes(q) ||
+                        item.label.toLowerCase().includes(q) ||
+                        item.collectionName.toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 25)
+                    .map((entry) => (
+                      <tr
+                        key={`${entry.collectionName}-${entry.docId}`}
+                        className={entry.isTestData ? 'row-test-data' : ''}
+                      >
+                        <td><code className="code-pill">{entry.collectionName}</code></td>
+                        <td>{entry.label}</td>
+                        <td>
+                          <span className={`badge ${entry.isTestData ? 'badge-test' : 'badge-slate'}`}>
+                            {entry.isTestData ? 'Test Data (Excluded)' : 'Standard'}
+                          </span>
+                        </td>
+                        <td className="num nowrap">
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-xs"
+                              disabled={repairBusy !== ''}
+                              onClick={() => handleToggleTestEntry(entry)}
+                            >
+                              {entry.isTestData ? 'Unmark Test' : 'Mark Test'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              disabled={repairBusy !== ''}
+                              onClick={() => setDeleteTestTarget(entry)}
+                            >
+                              <Icon name="trash" size={12} /> Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  {testCandidates.filter((item) =>
+                    testSearch.trim()
+                      ? item.code.toLowerCase().includes(testSearch.toLowerCase()) ||
+                        item.label.toLowerCase().includes(testSearch.toLowerCase())
+                      : item.isTestData
+                  ).length === 0 && (
+                    <tr>
+                      <td colSpan="4" className="table-empty">
+                        {testSearch.trim()
+                          ? 'No matching documents found.'
+                          : 'No records marked as test data. Type in the search box above to find any PO, Supplier, or Item.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 
@@ -688,6 +895,98 @@ export default function AdminPage() {
               </table>
             </div>
           </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Test Data Management (Exclude or Delete Test Entries)</h2>
+                <p className="muted small">
+                  Mark documents as test data to exclude them from KPI/report totals, or permanently
+                  delete unreferenced test records.
+                </p>
+              </div>
+              <input
+                type="search"
+                className="search-input"
+                placeholder="Search PO, supplier, item (e.g. PO-0012, dyd, YU054)..."
+                value={testSearch}
+                onChange={(e) => setTestSearch(e.target.value)}
+              />
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Collection</th>
+                    <th>Document</th>
+                    <th>Classification</th>
+                    <th className="num">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {testCandidates
+                    .filter((item) => {
+                      if (!testSearch.trim()) return item.isTestData;
+                      const q = testSearch.toLowerCase();
+                      return (
+                        item.code.toLowerCase().includes(q) ||
+                        item.label.toLowerCase().includes(q) ||
+                        item.collectionName.toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 25)
+                    .map((entry) => (
+                      <tr
+                        key={`${entry.collectionName}-${entry.docId}`}
+                        className={entry.isTestData ? 'row-test-data' : ''}
+                      >
+                        <td><code className="code-pill">{entry.collectionName}</code></td>
+                        <td>{entry.label}</td>
+                        <td>
+                          <span className={`badge ${entry.isTestData ? 'badge-test' : 'badge-slate'}`}>
+                            {entry.isTestData ? 'Test Data (Excluded)' : 'Standard'}
+                          </span>
+                        </td>
+                        <td className="num nowrap">
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-xs"
+                              disabled={repairBusy !== ''}
+                              onClick={() => handleToggleTestEntry(entry)}
+                            >
+                              {entry.isTestData ? 'Unmark Test' : 'Mark Test'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              disabled={repairBusy !== ''}
+                              onClick={() => setDeleteTestTarget(entry)}
+                            >
+                              <Icon name="trash" size={12} /> Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  {testCandidates.filter((item) =>
+                    testSearch.trim()
+                      ? item.code.toLowerCase().includes(testSearch.toLowerCase()) ||
+                        item.label.toLowerCase().includes(testSearch.toLowerCase())
+                      : item.isTestData
+                  ).length === 0 && (
+                    <tr>
+                      <td colSpan="4" className="table-empty">
+                        {testSearch.trim()
+                          ? 'No matching documents found.'
+                          : 'No records marked as test data. Type in the search box above to find any PO, Supplier, or Item.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 
@@ -851,13 +1150,21 @@ export default function AdminPage() {
               </h2>
               <p className="muted small">Append-only record of every action across ERP modules</p>
             </div>
-            <input
-              type="search"
-              className="search-input"
-              placeholder="Search action, doc, user..."
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-            />
+            <div className="toolbar-actions">
+              <AuditTimeFilter
+                preset={auditPreset}
+                customDate={auditDate}
+                onChangePreset={setAuditPreset}
+                onChangeDate={setAuditDate}
+              />
+              <input
+                type="search"
+                className="search-input"
+                placeholder="Search action, doc, user..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+              />
+            </div>
           </div>
           <div className="table-wrap">
             <table className="data-table">
@@ -922,6 +1229,16 @@ export default function AdminPage() {
         confirmLabel="Cancel Material Request"
         onConfirm={handleConfirmCancelMr}
         onCancel={() => setCancelMrTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTestTarget)}
+        title={`Delete ${deleteTestTarget?.code || 'test entry'}?`}
+        message={`This permanently deletes ${deleteTestTarget?.collectionName}/${deleteTestTarget?.docId} and writes a TEST_DATA_DELETED audit record. Deletion is blocked automatically if active downstream documents still reference it.`}
+        danger
+        confirmLabel="Delete Permanently"
+        onConfirm={handleConfirmDeleteTest}
+        onCancel={() => setDeleteTestTarget(null)}
       />
     </div>
   );

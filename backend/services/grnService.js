@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { COLLECTIONS } from '../../firebase/collections';
-import { reserveNextDocNumber } from './counterService';
+import { reserveNextDocNumber, sortDocsByNumberDesc } from './counterService';
 import { normalizePoRecord } from './poService';
 import { logAuditEvent } from './auditService';
 
@@ -49,7 +49,8 @@ export function normalizeGrnRecord(grn) {
 export async function listGrns() {
   const q = query(collection(db, COLLECTIONS.GRN), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => normalizeGrnRecord({ id: d.id, ...d.data() }));
+  const rows = snap.docs.map((d) => normalizeGrnRecord({ id: d.id, ...d.data() }));
+  return sortDocsByNumberDesc(rows, 'grnNumber');
 }
 
 export async function createGrn(

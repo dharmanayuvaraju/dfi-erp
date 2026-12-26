@@ -10,6 +10,7 @@ import {
   submitIqcInspection,
 } from '../../../backend/services/iqcService';
 import { formatFirebaseError } from '../../../backend/services/authService';
+import { sortDocsByNumberDesc } from '../../../backend/services/counterService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
@@ -65,7 +66,7 @@ export default function IqcPage() {
       COLLECTIONS.IQC,
       [orderBy('createdAt', 'desc')],
       (rows) => {
-        setIqcs(rows.map(normalizeIqcRecord));
+        setIqcs(sortDocsByNumberDesc(rows.map(normalizeIqcRecord), 'iqcNumber'));
         iqcReady = true;
         setError('');
         markReady();
@@ -81,7 +82,10 @@ export default function IqcPage() {
       [orderBy('createdAt', 'desc')],
       (rows) => {
         setPendingGrns(
-          rows.map(normalizeGrnRecord).filter((g) => g.iqcStatus === 'Pending IQC')
+          sortDocsByNumberDesc(
+            rows.map(normalizeGrnRecord).filter((g) => g.iqcStatus === 'Pending IQC'),
+            'grnNumber'
+          )
         );
         grnReady = true;
         setError('');

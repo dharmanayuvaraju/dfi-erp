@@ -165,6 +165,17 @@ const PATHS = {
       <circle cx="12" cy="12" r="3" />
     </>
   ),
+  filter: (
+    <>
+      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="4" width="18" height="18" rx="2" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </>
+  ),
 };
 
 export default function Icon({ name, size = 18, className = '' }) {

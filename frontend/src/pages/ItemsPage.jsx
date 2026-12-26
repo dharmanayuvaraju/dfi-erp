@@ -7,10 +7,16 @@ import {
   toggleItemActive,
   updateItem,
 } from '../../../backend/services/itemService';
+import {
+  deleteTestDocument,
+  toggleTestDataFlag,
+} from '../../../backend/services/testDataService';
+import { COLLECTIONS } from '../../../firebase/collections';
 import { formatFirebaseError } from '../../../backend/services/authService';
 import { canRoleAccess } from '../constants/roles';
 import { useAuth } from '../context/useAuth';
 import { useToast } from '../context/useToast';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 
 const EMPTY_FORM = {
@@ -33,6 +39,8 @@ export default function ItemsPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [showTestData, setShowTestData] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
   const [editingCode, setEditingCode] = useState(null);
@@ -124,7 +132,46 @@ export default function ItemsPage() {
     }
   }
 
+  async function handleToggleTest(item) {
+    try {
+      const nextFlag = await toggleTestDataFlag(
+        {
+          collectionName: COLLECTIONS.ITEMS,
+          docId: item.id,
+          label: `${item.code} (${item.description})`,
+          isTestData: !item.isTestData,
+        },
+        profile
+      );
+      showToast(`${item.code} ${nextFlag ? 'marked as Test Data' : 'restored'}.`, 'success');
+      await loadItems();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
+  async function handleConfirmDeleteTest() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    try {
+      await deleteTestDocument(
+        {
+          collectionName: COLLECTIONS.ITEMS,
+          docId: target.id,
+          label: `${target.code} (${target.description})`,
+        },
+        profile
+      );
+      showToast(`Deleted test item ${target.code}.`, 'success');
+      await loadItems();
+    } catch (err) {
+      showToast(formatFirebaseError(err), 'error');
+    }
+  }
+
   const filtered = items.filter((item) => {
+    if (!showTestData && item.isTestData) return false;
     if (categoryFilter !== 'All' && item.category !== categoryFilter) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
@@ -279,6 +326,14 @@ export default function ItemsPage() {
             <p className="muted small">Preventing duplicates via atomic Firestore document IDs</p>
           </div>
           <div className="toolbar-actions">
+            <label className="checkbox-inline small">
+              <input
+                type="checkbox"
+                checked={showTestData}
+                onChange={(e) => setShowTestData(e.target.checked)}
+              />
+              <span>Show test entries</span>
+            </label>
             <select
               className="search-input"
               value={categoryFilter}
@@ -328,9 +383,14 @@ export default function ItemsPage() {
                 </tr>
               ) : (
                 filtered.map((item) => (
-                  <tr key={item.id}>
+                  <tr key={item.id} className={item.isTestData ? 'row-test-data' : ''}>
                     <td>
                       <code className="code-pill">{item.code}</code>
+                      {item.isTestData && (
+                        <div>
+                          <span className="badge badge-test">Test Data</span>
+                        </div>
+                      )}
                     </td>
                     <td>{item.description}</td>
                     <td>
@@ -369,6 +429,23 @@ export default function ItemsPage() {
                           >
                             {item.active !== false ? 'Deactivate' : 'Activate'}
                           </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs"
+                            onClick={() => handleToggleTest(item)}
+                          >
+                            {item.isTestData ? 'Unmark Test' : 'Mark Test'}
+                          </button>
+                          {role === 'admin' && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              onClick={() => setDeleteTarget(item)}
+                              title="One-click delete test item"
+                            >
+                              <Icon name="trash" size={12} /> Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}
@@ -379,6 +456,16 @@ export default function ItemsPage() {
           </table>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete item ${deleteTarget?.code}?`}
+        message="This permanently removes this test item SKU and logs TEST_DATA_DELETED. Deletion is blocked if stock or non-test POs/MRs reference it."
+        danger
+        confirmLabel="Delete Test Item"
+        onConfirm={handleConfirmDeleteTest}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

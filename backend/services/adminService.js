@@ -52,7 +52,7 @@ export async function listCounters() {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 
-export async function listAuditLogs(maxRows = 100) {
+export async function listAuditLogs(maxRows = 300) {
   const q = query(
     collection(db, COLLECTIONS.AUDIT_LOGS),
     orderBy('timestamp', 'desc'),
